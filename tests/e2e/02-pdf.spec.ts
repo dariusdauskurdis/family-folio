@@ -3,11 +3,11 @@ import { expect, test } from "@playwright/test";
 test.describe("PDF reports", () => {
   test("personal report contains only that person's data", async ({ request }) => {
     const html = (await (await request.get("/report/darius?transactions=1&realized=1&sources=1")).text()).replaceAll("<!-- -->", "");
-    expect(html).toContain("Darius’s portfolio — portfolio report");
+    expect(html).toContain("Darius — portfolio report");
     expect(html).toContain("EXMS");
     expect(html).toContain("NRDC"); // closed position in realized P/L
     for (const other of ["PLDR", "GLCR", "Polder", "Glacier"]) expect(html).not.toContain(other);
-    expect(html).toContain("Source appendix");
+    expect(html).toContain("<h2>Sources</h2>");
     expect(html).toContain('href="https://example.com/');
     expect(html).not.toMatch(/Update shared data|Add transaction|SELECT PORTFOLIO/);
   });

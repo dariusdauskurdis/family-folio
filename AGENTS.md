@@ -11,13 +11,15 @@ plus a combined Family view. Canonical data lives in a local SQLite file (`data/
 | Request type | You may change | You must not change |
 |---|---|---|
 | **Research-only** (prices, FX, news, events, company research, analyses) | Files in `data/research-staging/`; the database **only** via `npm run research:import` | Application code, migrations, `transactions`/`accounts`, any other DB table, git history |
+| **Transaction import** (the user explicitly gives you trades to add) | `data/seed/*.json`; the database **only** via `npm run seed:household` | Application code, research tables, existing transactions, any other DB table |
 | **Development** (the user explicitly asks to change the app) | Source code, tests, docs | Real household data in `data/`, backups, the user's transactions |
 
 If you are unsure which kind of request it is, treat it as research-only and ask.
 
 ## 2. Non-negotiable rules
 
-1. **Never alter transactions.** Do not write SQL against the database. The research importer
+1. **Never alter transactions on your own.** The dashboard is view-only; transactions are added
+   only when the user explicitly provides them (see §3a). Do not write SQL against the database. The research importer
    rejects ledger payloads (`transactions`, `accounts`, `trades`, …); do not try to work around it.
 2. **Never invent data.** No made-up prices, dates, events, quotes, citations, URLs, probabilities
    or confidence percentages. Missing data stays missing: omit it and add a `warnings` entry.
@@ -58,11 +60,27 @@ npm run research:import   -- data/research-staging/<runId>.json   # atomic impor
   no-op; reusing a `runId` with different content is rejected — pick a new `runId`.
 - Copy each portfolio's `transactionFingerprint` from the context into its analysis. A mismatch
   marks the analysis stale in the dashboard.
-- Unknown instruments are rejected. Only the user adds instruments (dashboard → Add transaction
-  → Add new company). For watchlist ideas, propose them in your report; use `registerInstruments`
+- Unknown instruments are rejected. Instruments are created only by a user-requested transaction
+  import (§3a). For watchlist ideas, propose them in your report; use `registerInstruments`
   with `--allow-register` only when the user explicitly approves.
 - On validation errors: fix the bundle and re-validate. Failed validation leaves the DB unchanged.
-- After a successful import tell the user to click **Reload dashboard** (or refresh the page).
+- After a successful import tell the user to refresh the dashboard page.
+
+## 3a. Transaction import (only when the user provides trades)
+
+The dashboard has no data-entry UI. When Darius or Rona give you trades (contract notes, broker
+exports or typed details), record them exactly as given — never guess a price, FX rate, fee or time:
+
+1. Append them to the owner's file in `data/seed/` (gitignored; format documented at the top of
+   `scripts/seed-household.ts`: `{ owner, account, transactions[], corporateActions[] }`).
+   A missing field the user did not provide → ask; do not invent it.
+2. `npm run seed:household -- --dry-run data/seed/<file>.json` — validates against a copy, writes nothing.
+3. `npm run seed:household -- data/seed/<file>.json` — imports through the normal ledger validation
+   (oversell checks, audit trail). Rows already present (same broker reference) are skipped.
+4. Report what was created/skipped and tell the user to refresh the page.
+
+Corrections or deletions of existing transactions are not supported by any script yet; if asked,
+explain that and ask before building one (that is a development request).
 
 ## 4. Data conventions
 

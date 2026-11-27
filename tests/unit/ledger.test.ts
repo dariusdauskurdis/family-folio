@@ -210,3 +210,41 @@ describe("scope aggregation", () => {
     expect(computeMetrics(stale).staleTickers).toContain("SHR");
   });
 });
+
+describe("stock splits", () => {
+  it("multiplies shares on a 3-for-1 split and keeps total cost, so a post-split sale is not an oversell", () => {
+    const buy = tx({ type: "BUY", quantity: "20", price: "900", feeAmount: "0", fxRate: "10" });
+    const split = tx({ type: "SPLIT", quantity: "3", price: "1", fxRate: "1" });
+    const sell = tx({ type: "SELL", quantity: "60", price: "300", feeAmount: "0", fxRate: "10" });
+    const afterSplit = buildPositions([buy, split]).get(positionKey("acc-d", "usd1"))!;
+    expect(afterSplit.quantity.toFixed()).toBe("60");
+    expect(afterSplit.costNok.toFixed()).toBe("180000");
+    expect(afterSplit.costNative.toFixed()).toBe("18000");
+    expect(averageCostNative(afterSplit)!.toFixed()).toBe("300");
+    expect(afterSplit.realizedNok.toFixed()).toBe("0");
+    const closed = buildPositions([buy, split, sell]).get(positionKey("acc-d", "usd1"))!;
+    expect(closed.quantity.toFixed()).toBe("0");
+    expect(closed.realizedNok.toFixed()).toBe("0");
+  });
+
+  it("handles a 1-for-30 reverse split exactly", () => {
+    const buy = tx({ type: "BUY", quantity: "60", price: "1", feeAmount: "0", fxRate: "10" });
+    const split = tx({ type: "SPLIT", quantity: "1", price: "30", fxRate: "1" });
+    const pos = buildPositions([buy, split]).get(positionKey("acc-d", "usd1"))!;
+    expect(pos.quantity.toFixed()).toBe("2");
+    expect(pos.costNok.toFixed()).toBe("600");
+  });
+
+  it("still rejects a sale that exceeds split-adjusted holdings", () => {
+    const buy = tx({ type: "BUY", quantity: "2", price: "900", fxRate: "10" });
+    const split = tx({ type: "SPLIT", quantity: "3", price: "1", fxRate: "1" });
+    const sell = tx({ type: "SELL", quantity: "7", price: "300", fxRate: "10" });
+    expect(validateLedger([buy, split, sell])?.code).toBe("OVERSELL");
+  });
+
+  it("rejects a split with a fee", () => {
+    const buy = tx({ type: "BUY", quantity: "1", price: "1", fxRate: "10" });
+    const split = tx({ type: "SPLIT", quantity: "3", price: "1", fxRate: "1", feeAmount: "1" });
+    expect(validateLedger([buy, split])?.code).toBe("INVALID_VALUE");
+  });
+});

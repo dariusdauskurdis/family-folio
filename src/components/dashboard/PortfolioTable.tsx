@@ -123,7 +123,7 @@ export function PortfolioTable({ view, filter, onFilter, onOpen }: { view: Dashb
               <tr>
                 <td colSpan={7} className="muted" style={{ whiteSpace: "normal" }}>
                   {view.positions.length === 0
-                    ? view.scope === "family" ? "No investments yet. Add transactions from Darius’s or Rona’s portfolio." : "No investments yet. Use “Add transaction” to record the first trade."
+                    ? "No investments imported yet."
                     : filter === "Inactive" ? "No closed positions." : "No companies match this filter."}
                 </td>
               </tr>

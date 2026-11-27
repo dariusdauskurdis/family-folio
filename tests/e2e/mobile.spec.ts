@@ -28,8 +28,8 @@ test.describe("mobile layout (390px)", () => {
   test("dialogs fit the viewport and scroll internally", async ({ page }) => {
     await page.goto("/");
     await page.getByTestId("tab-darius").click();
-    await page.getByTestId("add-transaction").click();
-    const dialog = page.getByTestId("transaction-modal");
+    await page.locator("[data-testid^=row-]").first().click();
+    const dialog = page.getByTestId("detail-modal");
     const box = (await dialog.boundingBox())!;
     expect(box.width).toBeLessThanOrEqual(390);
     expect(box.height).toBeLessThanOrEqual(844);

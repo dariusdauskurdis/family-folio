@@ -53,7 +53,7 @@ export const transactionInputSchema = z
     newAccount: newAccountSchema.optional(),
     instrumentId: z.string().min(1).optional(),
     newInstrument: newInstrumentSchema.optional(),
-    type: z.enum(["BUY", "SELL"]),
+    type: z.enum(["BUY", "SELL", "SPLIT"]),
     executedAt: isoDateTimeSchema,
     quantity: positiveDecimal,
     price: positiveDecimal,
@@ -72,6 +72,12 @@ export const transactionInputSchema = z
     if (!v.instrumentId === !v.newInstrument) ctx.addIssue({ code: "custom", path: ["instrumentId"], message: "Choose an existing company or add a new one" });
     if (Date.parse(v.executedAt) > Date.now() + 5 * 60_000) ctx.addIssue({ code: "custom", path: ["executedAt"], message: "Execution date cannot be in the future" });
     if (Date.parse(v.executedAt) < Date.parse("1970-01-01T00:00:00Z")) ctx.addIssue({ code: "custom", path: ["executedAt"], message: "Execution date is too early" });
+    if (v.type === "SPLIT") {
+      // quantity = new shares, price = old shares; no money changes hands.
+      if (!(DECIMAL_RE.test(String(v.feeAmount)) && dec(v.feeAmount).isZero())) ctx.addIssue({ code: "custom", path: ["feeAmount"], message: "A split has no fee" });
+      if (!(DECIMAL_RE.test(String(v.fxRate)) && dec(v.fxRate).equals(1) && v.fxSource === "base")) ctx.addIssue({ code: "custom", path: ["fxRate"], message: "A split uses FX rate 1 (base)" });
+      return;
+    }
     if (v.currency === "NOK" && !(DECIMAL_RE.test(String(v.fxRate)) && dec(v.fxRate).equals(1) && v.fxSource === "base")) ctx.addIssue({ code: "custom", path: ["fxRate"], message: "NOK trades use FX rate 1" });
     if (v.currency !== "NOK" && v.fxSource === "base") ctx.addIssue({ code: "custom", path: ["fxSource"], message: "Foreign-currency trades need a broker or estimated FX rate" });
     if (v.feeCurrency !== v.currency && v.feeCurrency !== "NOK") ctx.addIssue({ code: "custom", path: ["feeCurrency"], message: `Fee currency must be ${v.currency} or NOK` });

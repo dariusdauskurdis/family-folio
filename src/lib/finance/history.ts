@@ -16,7 +16,7 @@
  * - This is market value, not investment return: buys and sells change the value.
  */
 import { type Dec, ZERO, dec } from "./decimal";
-import { compareTx, type LedgerTx } from "./ledger";
+import { applySplit, compareTx, type LedgerTx } from "./ledger";
 
 export const PRICE_CARRY_DAYS = 4;
 export const FX_CARRY_DAYS = 4;
@@ -92,7 +92,7 @@ export function buildHistory(params: {
       const t = txs[txIdx]!;
       const q = dec(t.quantity);
       const prev = qty.get(t.instrumentId) ?? ZERO;
-      qty.set(t.instrumentId, t.type === "BUY" ? prev.plus(q) : prev.minus(q));
+      qty.set(t.instrumentId, t.type === "SPLIT" ? applySplit(prev, t) : t.type === "BUY" ? prev.plus(q) : prev.minus(q));
       txIdx++;
     }
     let total = ZERO;

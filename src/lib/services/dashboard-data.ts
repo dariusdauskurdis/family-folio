@@ -23,6 +23,8 @@ import {
 } from "../db/schema";
 import { buildHistory, type DatedValue, type HistoryPoint } from "../finance/history";
 import { buildPositions, compareTx, type LedgerTx, type PositionState } from "../finance/ledger";
+import { buildYearly, type YearRow } from "../finance/yearly";
+import { type Dec, dec } from "../finance/decimal";
 import {
   aggregateScope,
   type AccountInfo,
@@ -245,6 +247,8 @@ export interface DashboardView {
   metrics: ScopeMetrics;
   allocation: Allocation;
   history: { points: HistoryPoint[]; firstTransactionDate: string | null; gapDays: number };
+  /** Realized/unrealized P/L per calendar year, newest first. Empty when the ledger is invalid. */
+  yearly: YearRow[];
   briefing: {
     analysis: AnalysisView | null;
     largestExposure: { ticker: string; name: string; pct: string; valueNok: string } | null;
@@ -407,14 +411,33 @@ export function buildDashboard(db: Db, scope: Scope, now = new Date(), snap = lo
   const metrics = computeMetrics(positions);
   const allocation = computeAllocation(positions);
   const instrumentIds = [...new Set(ledger.map((t) => t.instrumentId))];
+  const closes = closesFor(db, instrumentIds);
+  const fx = fxSeries(db, [...new Set(instrumentIds.map((id) => snap.instruments.get(id)?.currency ?? "NOK"))]);
   const history = buildHistory({
     txs: ledger,
     instrumentCurrency: new Map(instrumentIds.map((id) => [id, snap.instruments.get(id)?.currency ?? "???"])),
     instrumentTicker: new Map(instrumentIds.map((id) => [id, snap.instruments.get(id)?.ticker ?? id])),
-    closes: closesFor(db, instrumentIds),
-    fx: fxSeries(db, [...new Set(instrumentIds.map((id) => snap.instruments.get(id)?.currency ?? "NOK"))]),
+    closes,
+    fx,
     today: todayUtc(now),
   });
+  const currentUnitNok = new Map<string, Dec>();
+  for (const p of positions) {
+    if (p.active && p.valueNok !== null && dec(p.quantity).greaterThan(0)) currentUnitNok.set(p.instrument.id, dec(p.valueNok).dividedBy(dec(p.quantity)));
+  }
+  const yearly = snap.ledgerError
+    ? []
+    : buildYearly({
+        txs: ledger,
+        instruments: new Map(instrumentIds.map((id) => {
+          const i = snap.instruments.get(id);
+          return [id, { ticker: i?.ticker ?? id, name: i?.name ?? "", currency: i?.currency ?? "???" }];
+        })),
+        closes,
+        fx,
+        currentUnitNok,
+        today: todayUtc(now),
+      });
   const activeIds = positions.filter((p) => p.active).map((p) => p.instrument.id);
   const largest = [...allocation.slices].sort((a, b) => Number(b.pct) - Number(a.pct))[0];
   const labels = SCOPE_LABELS[scope];
@@ -429,6 +452,7 @@ export function buildDashboard(db: Db, scope: Scope, now = new Date(), snap = lo
     metrics,
     allocation,
     history: { points: history.points, firstTransactionDate: history.firstTransactionDate, gapDays: history.gapDays },
+    yearly,
     briefing: {
       analysis: latestAnalysis(db, scope, fingerprint, now),
       largestExposure: largest ? { ticker: largest.ticker, name: largest.name, pct: largest.pct, valueNok: largest.valueNok } : null,
@@ -447,7 +471,7 @@ export interface TransactionView {
   accountType: string;
   instrumentId: string;
   ticker: string;
-  type: "BUY" | "SELL";
+  type: "BUY" | "SELL" | "SPLIT";
   executedAt: string;
   sequence: number;
   quantity: string;
@@ -578,48 +602,7 @@ export function buildInstrumentDetail(db: Db, scope: Scope, instrumentId: string
   };
 }
 
-export interface ResearchStatus {
-  lastRun: { id: string; agent: string; model: string | null; finishedAt: string; warnings: string[] } | null;
-  runCount: number;
-  coverage: { ticker: string; name: string; quoteStatus: string; marketTimestamp: string | null; fxStatus: string; hasResearch: boolean }[];
-  analyses: { scope: Scope; asOf: string | null; stale: boolean }[];
-}
-
-export function researchStatus(db: Db, now = new Date()): ResearchStatus {
-  const last = db.select().from(researchRuns).orderBy(desc(researchRuns.finishedAt)).limit(1).get();
-  const runCount = db.select({ c: sql<number>`count(*)` }).from(researchRuns).get()?.c ?? 0;
-  const snap = loadLedger(db);
-  const fps = {
-    darius: transactionFingerprint(scopeLedger(snap, "darius")),
-    rona: transactionFingerprint(scopeLedger(snap, "rona")),
-    family: transactionFingerprint(scopeLedger(snap, "family")),
-  };
-  const family = buildDashboard(db, "family", now, snap);
-  const researched = new Set(db.select({ id: companyResearch.instrumentId }).from(companyResearch).all().map((r) => r.id));
-  return {
-    lastRun: last ? { id: last.id, agent: last.agent, model: last.model, finishedAt: last.finishedAt, warnings: parseJson<string[]>(last.warnings, []) } : null,
-    runCount,
-    coverage: family.positions
-      .filter((p) => p.active)
-      .map((p) => ({
-        ticker: p.instrument.ticker,
-        name: p.instrument.name,
-        quoteStatus: p.quote.status,
-        marketTimestamp: "marketTimestamp" in p.quote ? p.quote.marketTimestamp : null,
-        fxStatus: p.fx.status,
-        hasResearch: researched.has(p.instrument.id),
-      })),
-    analyses: (["darius", "rona", "family"] as const).map((scope) => {
-      const a = latestAnalysis(db, scope, fps[scope], now);
-      return { scope, asOf: a?.asOf ?? null, stale: a ? a.stale : true };
-    }),
-  };
-}
-
-export function listInstruments(db: Db) {
-  return db.select().from(instruments).orderBy(asc(instruments.ticker)).all();
-}
-
-export function listAccounts(db: Db) {
-  return db.select().from(accounts).orderBy(asc(accounts.name)).all();
+/** Finish time of the most recent successful research import, if any. */
+export function lastResearchRunAt(db: Db): string | null {
+  return db.select({ finishedAt: researchRuns.finishedAt }).from(researchRuns).orderBy(desc(researchRuns.finishedAt)).limit(1).get()?.finishedAt ?? null;
 }

@@ -2,8 +2,8 @@ import { cookies } from "next/headers";
 import { BrandHeader } from "@/components/BrandHeader";
 import { Dashboard } from "@/components/dashboard/Dashboard";
 import { getDb } from "@/lib/db/client";
-import { buildDashboard, listAccounts, listInstruments, loadLedger, researchStatus } from "@/lib/services/dashboard-data";
-import type { SharedData, Views } from "@/lib/types";
+import { buildDashboard, lastResearchRunAt, loadLedger } from "@/lib/services/dashboard-data";
+import type { Views } from "@/lib/types";
 import { scopeSchema, type Scope } from "@/lib/validation";
 
 export const dynamic = "force-dynamic";
@@ -12,7 +12,7 @@ export default async function Home() {
   const cookieScope = (await cookies()).get("ff_scope")?.value;
   const initialScope: Scope = scopeSchema.safeParse(cookieScope).success ? (cookieScope as Scope) : "family";
   let views: Views;
-  let shared: SharedData;
+  let lastUpdated: string | null;
   try {
     const db = getDb();
     const now = new Date();
@@ -22,11 +22,7 @@ export default async function Home() {
       rona: buildDashboard(db, "rona", now, snap),
       family: buildDashboard(db, "family", now, snap),
     };
-    shared = {
-      instruments: listInstruments(db).map((i) => ({ id: i.id, ticker: i.ticker, mic: i.mic, name: i.name, currency: i.currency })),
-      accounts: listAccounts(db).map((a) => ({ id: a.id, profileId: a.profileId, name: a.name, broker: a.broker, accountType: a.accountType })),
-      status: researchStatus(db, now),
-    };
+    lastUpdated = lastResearchRunAt(db);
   } catch (e) {
     console.error(e);
     return (
@@ -47,7 +43,7 @@ export default async function Home() {
   return (
     <>
       <BrandHeader />
-      <Dashboard views={views} shared={shared} initialScope={initialScope} />
+      <Dashboard views={views} lastUpdated={lastUpdated} initialScope={initialScope} />
     </>
   );
 }

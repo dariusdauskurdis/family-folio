@@ -10,7 +10,9 @@ export function StaticLineChart({ points, width = 700, height = 220, formatValue
   let min = Math.min(...vals), max = Math.max(...vals);
   if (min === max) { min = min * 0.95; max = max * 1.05 || 1; }
   const span = max - min;
+  const allNonNegative = min >= 0;
   min -= span * 0.05; max += span * 0.05;
+  if (allNonNegative) min = Math.max(0, min); // market value is never negative
   const x = (i: number) => padL + (points.length === 1 ? (width - padL - padR) / 2 : (i / (points.length - 1)) * (width - padL - padR));
   const y = (v: number) => padT + (1 - (v - min) / (max - min)) * (height - padT - padB);
   type Seg = { pts: { x: number; y: number }[]; partial: boolean };

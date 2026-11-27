@@ -44,7 +44,7 @@ export function ValueChart({ view }: { view: DashboardView }) {
       <div className="empty chart-box">
         <div>
           <strong>No transactions yet</strong>
-          <p>{view.scope === "family" ? "Add transactions from Darius’s or Rona’s portfolio." : "Add a transaction to start tracking value."}</p>
+          <p>No transactions imported yet.</p>
         </div>
       </div>
     );

@@ -33,6 +33,11 @@ export function qty(v: string | number | null | undefined): string {
   return n === null ? "—" : qtyFmt.format(n).replace(/,/g, "\u202f");
 }
 
+/** "3-for-1" for a SPLIT transaction (quantity = new shares, price = old shares). */
+export function splitLabel(t: { quantity: string; price: string }): string {
+  return `${qty(t.quantity)}-for-${qty(t.price)}`;
+}
+
 export function pct(v: string | number | null | undefined, opts: { signed?: boolean; digits?: number } = {}): string {
   const n = num(v);
   if (n === null) return "—";

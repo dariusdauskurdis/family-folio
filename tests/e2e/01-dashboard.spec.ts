@@ -5,7 +5,8 @@ test.describe("dashboard layout and scope switching (read-only)", () => {
     await page.goto("/");
     await expect(page.getByRole("heading", { name: "FamilyFolio", level: 1 })).toBeVisible();
     await expect(page.getByText("PRIVATE INVESTMENT WORKSPACE")).toBeVisible();
-    await expect(page.getByText("SELECT PORTFOLIO")).toBeVisible();
+    await expect(page.getByText("SELECT PORTFOLIO")).toHaveCount(0);
+    await expect(page.getByRole("group", { name: "Select portfolio" })).toBeVisible();
     await expect(page.locator("footer")).toHaveCount(0);
     const body = (await page.locator("body").innerText()).toLowerCase();
     for (const banned of ["local prototype", "demo workspace", "demo price", "demo ai", "reset demo", "export json", "illustrative history"]) expect(body).not.toContain(banned);
@@ -16,13 +17,14 @@ test.describe("dashboard layout and scope switching (read-only)", () => {
     await expect(page.getByRole("columnheader", { name: /Current price/ })).toBeVisible();
   });
 
-  test("defaults to Family, which has no Add transaction in the DOM", async ({ page }) => {
+  test("defaults to Family; the dashboard is view-only with no data-entry controls", async ({ page }) => {
     await page.goto("/");
     await expect(page.getByTestId("tab-family")).toHaveAttribute("aria-pressed", "true");
     await expect(page.getByTestId("scope-title")).toHaveText("Family overview");
     await expect(page.getByTestId("add-transaction")).toHaveCount(0);
-    await expect(page.getByRole("button", { name: /add transaction/i })).toHaveCount(0);
-    await expect(page.getByTestId("export-button")).toHaveText("↓ Export Family PDF");
+    await expect(page.getByRole("button", { name: /add transaction|update shared data|edit|delete/i })).toHaveCount(0);
+    await expect(page.getByTestId("last-updated")).toContainText("Market data last updated");
+    await expect(page.getByTestId("export-button")).toHaveText("↓ Export PDF");
   });
 
   test("allocation sits beside the chart and briefing below the portfolio table", async ({ page }) => {
@@ -48,8 +50,8 @@ test.describe("dashboard layout and scope switching (read-only)", () => {
     const familyValue = await page.getByTestId("metric-value").innerText();
     await page.getByTestId("tab-darius").click();
     await expect(page.getByTestId("scope-title")).toHaveText("Darius’s portfolio");
-    await expect(page.getByTestId("add-transaction")).toHaveText("＋ Add transaction · Darius");
-    await expect(page.getByTestId("export-button")).toHaveText("↓ Export Darius PDF");
+    await expect(page.getByTestId("add-transaction")).toHaveCount(0);
+    await expect(page.getByTestId("export-button")).toHaveText("↓ Export PDF");
     expect(await page.getByTestId("metric-value").innerText()).not.toEqual(familyValue);
     await expect(page.getByTestId("portfolio-count")).toHaveText("· 2");
     await expect(page.getByTestId("row-PLDR")).toHaveCount(0);
@@ -113,7 +115,6 @@ test.describe("dashboard layout and scope switching (read-only)", () => {
     await expect(dialog.getByTestId("detail-transactions")).toContainText("Rona");
     await expect(dialog.getByRole("button", { name: /^Edit/ })).toHaveCount(0);
     await expect(dialog.getByRole("button", { name: /^Delete/ })).toHaveCount(0);
-    await expect(dialog).toContainText("Family view is read-only");
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
     await expect(opener).toBeFocused();
@@ -137,20 +138,16 @@ test.describe("dashboard layout and scope switching (read-only)", () => {
     await expect(events).toContainText("Annual general meeting");
   });
 
-  test("update dialog shows status, copyable prompt and instruction paths without claiming to run agents", async ({ page }) => {
+  test("company details are view-only and write endpoints no longer exist", async ({ page, request, baseURL }) => {
     await page.goto("/");
-    await page.getByRole("button", { name: "↻ Update shared data" }).click();
-    const d = page.getByTestId("update-modal");
-    await expect(d).toContainText("Last successful update");
-    await expect(d.getByTestId("agent-prompt")).toContainText("Read AGENTS.md and instructions/full-update.md");
-    await expect(d).toContainText("does not fetch market data or run agents by itself");
-    await expect(d).toContainText("npm run research:import");
-  });
-
-  test("local mutation endpoints reject cross-origin requests", async ({ request }) => {
-    const r = await request.post("/api/transactions", { headers: { Origin: "http://evil.example", "Content-Type": "application/json" }, data: {} });
-    expect(r.status()).toBe(403);
-    const noOrigin = await request.post("/api/research/import", { headers: { "Content-Type": "application/json" }, data: {} });
-    expect(noOrigin.status()).toBe(403);
+    await page.getByTestId("tab-darius").click();
+    await page.locator("[data-testid^=row-]").first().click();
+    const d = page.getByTestId("detail-modal");
+    await expect(d.getByTestId("detail-transactions")).toBeVisible();
+    await expect(d.getByRole("button", { name: /add transaction|edit|delete/i })).toHaveCount(0);
+    for (const url of ["/api/transactions", "/api/research/import"]) {
+      const r = await request.post(url, { headers: { Origin: baseURL!, "Content-Type": "application/json" }, data: {} });
+      expect([404, 405]).toContain(r.status());
+    }
   });
 });

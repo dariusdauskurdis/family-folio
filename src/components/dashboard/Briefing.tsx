@@ -67,7 +67,7 @@ export function Briefing({ view }: { view: DashboardView }) {
         </div>
         <div className="item">
           <h3>Next action</h3>
-          <p>{a ? a.body.nextAction : "Run a research update (Update shared data) to prepare an analysis. Verify prices and official announcements before making decisions."}</p>
+          <p>{a ? a.body.nextAction : "No analysis imported yet. Verify prices and official announcements before making decisions."}</p>
         </div>
       </div>
       {a && expanded && (

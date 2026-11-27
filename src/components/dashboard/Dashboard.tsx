@@ -1,18 +1,17 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import type { SharedData, Views } from "@/lib/types";
+import type { Views } from "@/lib/types";
+import { fmtDateTime } from "@/lib/format";
 import type { Scope } from "@/lib/validation";
-import type { TransactionView } from "@/lib/services/dashboard-data";
 import { Metrics } from "./Metrics";
 import { ValueChart } from "./ValueChart";
 import { AllocationCard } from "./AllocationCard";
 import { PortfolioTable, type Filter } from "./PortfolioTable";
+import { YearlyReturns } from "./YearlyReturns";
 import { Briefing } from "./Briefing";
 import { NewsCard, EventsCard } from "./NewsEvents";
-import { TransactionModal } from "./TransactionModal";
 import { DetailModal } from "./DetailModal";
-import { UpdateModal } from "./UpdateModal";
 import { ExportModal } from "./ExportModal";
 
 const SCOPES: { id: Scope; label: string }[] = [
@@ -31,13 +30,10 @@ function persistScope(scope: Scope) {
   document.cookie = `ff_scope=${scope}; path=/; max-age=31536000; samesite=strict`;
 }
 
-export function Dashboard({ views, shared, initialScope }: { views: Views; shared: SharedData; initialScope: Scope }) {
+export function Dashboard({ views, lastUpdated, initialScope }: { views: Views; lastUpdated: string | null; initialScope: Scope }) {
   const [scope, setScope] = useState<Scope>(initialScope);
   const [filter, setFilter] = useState<Filter>("Active");
   const [detailId, setDetailId] = useState<string | null>(null);
-  const [detailVersion, setDetailVersion] = useState(0);
-  const [txModal, setTxModal] = useState<{ open: boolean; editing: TransactionView | null; instrumentId?: string }>({ open: false, editing: null });
-  const [updateOpen, setUpdateOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
 
   useEffect(() => {
@@ -59,18 +55,14 @@ export function Dashboard({ views, shared, initialScope }: { views: Views; share
   };
 
   const view = views[scope];
-  const personal = scope !== "family";
   const name = SCOPES.find((s) => s.id === scope)!.label;
   const closeDetail = useCallback(() => setDetailId(null), []);
-  const closeTx = useCallback(() => setTxModal({ open: false, editing: null }), []);
-  const closeUpdate = useCallback(() => setUpdateOpen(false), []);
   const closeExport = useCallback(() => setExportOpen(false), []);
 
   return (
     <main className="main">
       <nav className="portfolio-nav" aria-label="Select portfolio">
-        <div className="label" id="portfolio-label">SELECT PORTFOLIO</div>
-        <div className="tabs" role="group" aria-labelledby="portfolio-label">
+        <div className="tabs" role="group" aria-label="Select portfolio">
           {SCOPES.map((s) => (
             <button key={s.id} type="button" className={s.id === scope ? "active" : ""} aria-pressed={s.id === scope} onClick={() => select(s.id)} data-testid={`tab-${s.id}`}>
               {s.label}
@@ -81,17 +73,13 @@ export function Dashboard({ views, shared, initialScope }: { views: Views; share
 
       <div className="top">
         <div>
-          <h2 style={{ fontSize: 25 }} data-testid="scope-title">{view.title}</h2>
-          <p className="muted" style={{ marginTop: 5 }}>{view.description}</p>
+          <h2 className="sr-only" data-testid="scope-title">{view.title}</h2>
+          <p className="muted" style={{ fontSize: 12 }} data-testid="last-updated">
+            Market data last updated: {lastUpdated ? fmtDateTime(lastUpdated) : "never"}
+          </p>
         </div>
         <div className="actions">
-          <button type="button" onClick={() => setUpdateOpen(true)}>↻ Update shared data</button>
-          {personal && (
-            <button type="button" className="primary" onClick={() => setTxModal({ open: true, editing: null })} data-testid="add-transaction">
-              ＋ Add transaction · {name}
-            </button>
-          )}
-          <button type="button" onClick={() => setExportOpen(true)} data-testid="export-button">↓ Export {name} PDF</button>
+          <button type="button" onClick={() => setExportOpen(true)} data-testid="export-button">↓ Export PDF</button>
         </div>
       </div>
 
@@ -107,6 +95,7 @@ export function Dashboard({ views, shared, initialScope }: { views: Views; share
       </section>
 
       <PortfolioTable view={view} filter={filter} onFilter={setFilter} onOpen={setDetailId} />
+      <YearlyReturns key={scope} view={view} />
       <Briefing view={view} />
 
       <section className="grid lower">
@@ -114,28 +103,7 @@ export function Dashboard({ views, shared, initialScope }: { views: Views; share
         <EventsCard events={view.events} />
       </section>
 
-      <DetailModal
-        instrumentId={detailId}
-        scope={scope}
-        version={detailVersion}
-        onClose={closeDetail}
-        onEdit={(tx) => setTxModal({ open: true, editing: tx })}
-        onChanged={() => setDetailVersion((v) => v + 1)}
-        onAdd={(instrumentId) => setTxModal({ open: true, editing: null, instrumentId })}
-      />
-      {personal && (
-        <TransactionModal
-          open={txModal.open}
-          profileId={scope}
-          profileName={name}
-          shared={shared}
-          editing={txModal.editing}
-          presetInstrumentId={txModal.instrumentId}
-          onClose={closeTx}
-          onSaved={() => setDetailVersion((v) => v + 1)}
-        />
-      )}
-      <UpdateModal open={updateOpen} onClose={closeUpdate} status={shared.status} />
+      <DetailModal instrumentId={detailId} scope={scope} onClose={closeDetail} />
       <ExportModal open={exportOpen} onClose={closeExport} scope={scope} name={name} />
     </main>
   );

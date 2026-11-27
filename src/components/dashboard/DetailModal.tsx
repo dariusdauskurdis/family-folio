@@ -1,29 +1,17 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Modal } from "@/components/Modal";
 import { api } from "@/lib/api-client";
-import type { InstrumentDetail, TransactionView } from "@/lib/services/dashboard-data";
-import { actionBadgeClass, arrow, fmtDate, fmtDateTime, fmtShortDate, FX_STATUS_LABEL, gainClass, money, nok, pct, qty, QUOTE_STATUS_LABEL } from "@/lib/format";
+import type { InstrumentDetail } from "@/lib/services/dashboard-data";
+import { actionBadgeClass, arrow, fmtDate, fmtDateTime, fmtShortDate, FX_STATUS_LABEL, gainClass, money, nok, pct, qty, QUOTE_STATUS_LABEL, splitLabel } from "@/lib/format";
 import type { Scope } from "@/lib/validation";
 import { EventItems, NewsItems } from "./NewsEvents";
 
-export function DetailModal({ instrumentId, scope, version, onClose, onEdit, onChanged, onAdd }: {
-  instrumentId: string | null;
-  scope: Scope;
-  version: number;
-  onClose: () => void;
-  onEdit: (tx: TransactionView) => void;
-  onChanged: () => void;
-  onAdd: (instrumentId: string) => void;
-}) {
-  const router = useRouter();
+export function DetailModal({ instrumentId, scope, onClose }: { instrumentId: string | null; scope: Scope; onClose: () => void }) {
   const [detail, setDetail] = useState<InstrumentDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
-  const [deleteError, setDeleteError] = useState<string[]>([]);
 
   useEffect(() => {
     if (!instrumentId) return;
@@ -38,30 +26,17 @@ export function DetailModal({ instrumentId, scope, version, onClose, onEdit, onC
     return () => {
       cancelled = true;
     };
-  }, [instrumentId, scope, version]);
+  }, [instrumentId, scope]);
 
   useEffect(() => {
     if (!instrumentId) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- clear stale content when the dialog closes
       setDetail(null);
-      setConfirmDelete(null);
-      setDeleteError([]);
     }
   }, [instrumentId]);
 
-  const personal = scope !== "family";
   const d = detail && detail.instrument.id === instrumentId ? detail : null;
   const p = d?.position;
-
-  async function doDelete(tx: TransactionView) {
-    const r = await api(`/api/transactions/${tx.id}`, { method: "DELETE", body: { profileId: scope } });
-    if (r.ok) {
-      setConfirmDelete(null);
-      setDeleteError([]);
-      onChanged();
-      router.refresh();
-    } else setDeleteError(r.errors);
-  }
 
   return (
     <Modal
@@ -199,11 +174,7 @@ export function DetailModal({ instrumentId, scope, version, onClose, onEdit, onC
           </div>
 
           <div className="modal-section">
-            <div className="heading" style={{ marginBottom: 8 }}>
-              <h3>{scope === "family" ? "All family transactions" : "Transactions"}</h3>
-              {personal && <button type="button" className="primary" onClick={() => onAdd(d.instrument.id)}>＋ Add transaction</button>}
-            </div>
-            {deleteError.length > 0 && <div className="errors" role="alert">{deleteError.join(" ")}</div>}
+            <h3>{scope === "family" ? "All family transactions" : "Transactions"}</h3>
             {d.transactions.length ? (
               <div className="table-wrap">
                 <table className="data" data-testid="detail-transactions">
@@ -212,7 +183,6 @@ export function DetailModal({ instrumentId, scope, version, onClose, onEdit, onC
                       <th>Date</th>
                       {scope === "family" && <th>Owner</th>}
                       <th>Account</th><th>Type</th><th className="num">Shares</th><th className="num">Price</th><th className="num">Fee</th><th className="num">FX</th><th>Ref / notes</th>
-                      {personal && <th><span className="sr-only">Actions</span></th>}
                     </tr>
                   </thead>
                   <tbody>
@@ -221,27 +191,23 @@ export function DetailModal({ instrumentId, scope, version, onClose, onEdit, onC
                         <td>{fmtDateTime(t.executedAt)}</td>
                         {scope === "family" && <td>{t.ownerName}</td>}
                         <td>{t.accountName}</td>
-                        <td><span className={t.type === "BUY" ? "badge" : "badge sell"}>{t.type}</span></td>
-                        <td className="num">{qty(t.quantity)}</td>
-                        <td className="num">{money(t.price, t.currency)}</td>
-                        <td className="num">{money(t.feeAmount, t.feeCurrency)}</td>
-                        <td className="num">{t.fxRate}<br /><small>{t.fxSource}</small></td>
-                        <td style={{ whiteSpace: "normal", maxWidth: 200 }}><small>{[t.brokerReference, t.notes].filter(Boolean).join(" · ") || "—"}</small></td>
-                        {personal && (
-                          <td>
-                            {confirmDelete === t.id ? (
-                              <span style={{ display: "inline-flex", gap: 6 }}>
-                                <button type="button" className="danger-solid" onClick={() => void doDelete(t)} style={{ padding: "5px 10px" }}>Confirm delete</button>
-                                <button type="button" onClick={() => setConfirmDelete(null)} style={{ padding: "5px 10px" }}>Cancel</button>
-                              </span>
-                            ) : (
-                              <span style={{ display: "inline-flex", gap: 6 }}>
-                                <button type="button" onClick={() => onEdit(t)} style={{ padding: "5px 10px" }} aria-label={`Edit ${t.type} of ${t.quantity} on ${t.executedAt.slice(0, 10)}`}>Edit</button>
-                                <button type="button" className="danger" onClick={() => setConfirmDelete(t.id)} style={{ padding: "5px 10px" }} aria-label={`Delete ${t.type} of ${t.quantity} on ${t.executedAt.slice(0, 10)}`}>Delete</button>
-                              </span>
-                            )}
-                          </td>
+                        <td><span className={t.type === "BUY" ? "badge" : t.type === "SELL" ? "badge sell" : "badge muted"}>{t.type}</span></td>
+                        {t.type === "SPLIT" ? (
+                          <>
+                            <td className="num">{splitLabel(t)}</td>
+                            <td className="num">—</td>
+                            <td className="num">—</td>
+                            <td className="num">—</td>
+                          </>
+                        ) : (
+                          <>
+                            <td className="num">{qty(t.quantity)}</td>
+                            <td className="num">{money(t.price, t.currency)}</td>
+                            <td className="num">{money(t.feeAmount, t.feeCurrency)}</td>
+                            <td className="num">{t.fxRate}<br /><small>{t.fxSource}</small></td>
+                          </>
                         )}
+                        <td style={{ whiteSpace: "normal", maxWidth: 200 }}><small>{[t.brokerReference, t.notes].filter(Boolean).join(" · ") || "—"}</small></td>
                       </tr>
                     ))}
                   </tbody>
@@ -250,7 +216,6 @@ export function DetailModal({ instrumentId, scope, version, onClose, onEdit, onC
             ) : (
               <p className="muted">No transactions in this portfolio.</p>
             )}
-            {!personal && <p className="muted" style={{ fontSize: 12, marginTop: 8 }}>Family view is read-only. Switch to Darius or Rona to add, edit or delete transactions.</p>}
           </div>
         </>
       )}

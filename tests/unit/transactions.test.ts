@@ -89,4 +89,17 @@ describe("transaction service", () => {
     const d = createTransaction(db, txInput());
     expectError(() => createTransaction(db, txInput({ profileId: "rona", accountId: d.accountId, newAccount: undefined })), "VALIDATION");
   });
+
+  it("records a stock split so a later post-split sale is accepted", () => {
+    const buy = createTransaction(db, txInput({ quantity: "20", price: "900" }));
+    const ids = { accountId: buy.accountId, instrumentId: buy.instrumentId, newAccount: undefined, newInstrument: undefined };
+    const split = { ...txInput(ids), type: "SPLIT", executedAt: "2026-02-01T12:00:00.000Z", quantity: "3", price: "1", feeAmount: "0", feeCurrency: "USD", fxRate: "1", fxSource: "base" };
+    expectError(() => createTransaction(db, { ...split, feeAmount: "1" }), "VALIDATION");
+    expectError(() => createTransaction(db, { ...split, fxRate: "10", fxSource: "broker" }), "VALIDATION");
+    expectError(() => createTransaction(db, txInput({ ...ids, type: "SELL", executedAt: "2026-03-01T12:00:00.000Z", quantity: "60", price: "300" })), "LEDGER");
+    createTransaction(db, split);
+    const sell = createTransaction(db, txInput({ ...ids, type: "SELL", executedAt: "2026-03-01T12:00:00.000Z", quantity: "60", price: "300" }));
+    expect(sell.type).toBe("SELL");
+    expectError(() => deleteTransaction(db, db.select().from(transactions).all().find((t) => t.type === "SPLIT")!.id, "darius"), "LEDGER");
+  });
 });

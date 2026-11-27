@@ -76,25 +76,15 @@ partial coverage is disclosed.
 
 **Portfolio selector.** Darius, Rona or Family. The choice is remembered in this browser. Every
 section — metrics, chart, allocation, table, briefing, news and events — follows the selection.
-Family is read-only: there is no Add transaction button there and no family-owned transactions.
+The dashboard is **view-only**: there are no add, edit or delete controls anywhere.
 
-**Adding transactions** (Darius or Rona tab → *Add transaction*):
-
-1. Choose an account, or create one (name, broker, type: ordinary / ASK / other / unknown).
-   The account type is metadata only; no tax is calculated.
-2. Search for the company, or *Add new company* with ticker, exchange **MIC** (e.g. `XOSL`, `XNAS`,
-   `XAMS`) and trading currency. The same ticker on two exchanges is two instruments.
-3. Enter BUY/SELL, execution date and time, shares (fractions allowed), the **actual execution
-   price** from your contract note, fees (instrument currency or NOK) and the **execution FX rate**
-   (NOK per unit). *Suggest stored rate* fills an estimate from imported FX data and marks it
-   *Estimated*; replace it with your broker's rate when you have it. NOK trades always use rate 1.
-4. Save. The server validates everything, rejects sells that would exceed the shares held at any
-   point in history (also for back-dated entries), and warns about possible duplicates (same broker
-   reference or identical details) — choose *Save anyway* for a genuine repeat trade.
-
-**Editing / deleting**: click a company row → transaction list → *Edit* or *Delete* (with
-confirmation). Every create, update and delete is recorded in `transaction_audit` with previous and
-new values. Closed positions keep their history.
+**Adding transactions**: give the trades (contract notes or details) to the coding agent. It
+appends them to `data/seed/<owner>-trades.json` (gitignored) and imports them with
+`npm run seed:household -- --dry-run <file>` followed by `npm run seed:household -- <file>`. The import
+uses the same server-side validation as before: oversell checks over the whole history, duplicate
+detection by broker reference, and an audit row per transaction in `transaction_audit`. New
+accounts and companies (ticker + exchange MIC + currency) are created from the file. Refresh the
+page afterwards. Editing or deleting existing transactions has no tool yet.
 
 **Portfolio table filters**: *Active* (default, shares > 0), *Inactive* (closed: zero shares but
 history), *All*. Filters affect only the table. Closed rows show CLOSED, zero value and realized P/L.
@@ -105,8 +95,8 @@ totals with a visible "Partial" note — never counted as zero.
 
 ## Research updates with Claude Code or Codex
 
-Click **Update shared data** to see the last successful update, data coverage, analysis status and
-a copyable prompt. Then, in a terminal in this folder, start Claude Code or Codex and paste:
+The dashboard shows when market data was last updated. To update it, start Claude Code or Codex
+in a terminal in this folder and paste:
 
 > Read AGENTS.md and instructions/full-update.md. Export current research context, update shared
 > prices/FX/news/events for unique active instruments, research material changes, prepare separate
@@ -122,8 +112,7 @@ npm run research:validate -- data/research-staging/<runId>.json   # dry run, wri
 npm run research:import   -- data/research-staging/<runId>.json   # atomic import
 ```
 
-Then click **Reload dashboard** in the dialog (or refresh the page). You can also import a bundle
-file directly in the dialog (*Validate* / *Import*).
+Then refresh the page.
 
 - **Instructions**: `AGENTS.md` (shared rules), `CLAUDE.md` (Claude Code), and task files in
   `instructions/`: `update-prices`, `update-news`, `update-events`, `analyze-company`,
@@ -141,8 +130,8 @@ file directly in the dialog (*Validate* / *Import*).
   instrument. Analyses are stored separately for Darius, Rona and Family. Each analysis carries the
   ledger fingerprint it was based on; when transactions change, the briefing and AI-view badges show
   **STALE** until a new analysis is imported. Recommendations are immutable history.
-- **Adding instruments**: add companies through *Add transaction*. Agents cannot add instruments
-  unless you explicitly approve and import with `--allow-register`.
+- **Adding instruments**: companies are created by a transaction import (see above). Research
+  imports cannot add instruments unless you explicitly approve `--allow-register`.
 
 If the agent has no web access it must say so and stop — it may not invent a successful update.
 When your computer is off nothing updates; the dashboard always shows the last import time.
@@ -221,7 +210,7 @@ src/
   app/                    Next.js App Router
     page.tsx              dashboard (server component; reads SQLite directly)
     report/[scope]/       print/PDF template
-    api/                  transactions, instruments, fx, research/import, reports/[scope]/pdf
+    api/                  instruments (read-only detail), reports/[scope]/pdf
   proxy.ts                loopback host + same-origin guard
   components/             dashboard UI (client), charts (Recharts + static SVG), modal
   lib/
