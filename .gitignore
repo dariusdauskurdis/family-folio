@@ -1,0 +1,24 @@
+# dependencies & build
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+next-env.d.ts
+
+# private household data — never commit
+data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+exports/
+backups/
+research-staging/
+.env
+.env.*
+!.env.example
+
+# test output
+playwright-report/
+test-results/
+coverage/

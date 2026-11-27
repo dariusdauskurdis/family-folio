@@ -1,0 +1,60 @@
+{
+  "name": "family-folio",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local-first private investment dashboard for Darius, Rona and the combined Family portfolio.",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "type": "module",
+  "scripts": {
+    "setup": "npm run db:migrate && playwright install chromium",
+    "dev": "next dev -H 127.0.0.1 -p ${PORT:-3870}",
+    "build": "next build",
+    "start": "next start -H 127.0.0.1 -p ${PORT:-3870}",
+    "db:migrate": "tsx scripts/db-migrate.ts",
+    "db:generate": "drizzle-kit generate",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "check": "npm run lint && npm run typecheck && npm test && npm run build && npm run test:e2e",
+    "research:export": "tsx scripts/research-export.ts",
+    "research:validate": "tsx scripts/research-import.ts --dry-run",
+    "research:import": "tsx scripts/research-import.ts",
+    "backup": "tsx scripts/backup.ts",
+    "backup:verify": "tsx scripts/backup.ts --verify",
+    "restore": "tsx scripts/restore.ts",
+    "demo:seed": "tsx scripts/demo-seed.ts",
+    "dev:demo": "FAMILYFOLIO_DB_PATH=data/demo.sqlite next dev -H 127.0.0.1 -p ${PORT:-3871}",
+    "research:schema": "tsx scripts/research-schema.ts"
+  },
+  "dependencies": {
+    "better-sqlite3": "13.2.0",
+    "decimal.js": "10.6.0",
+    "drizzle-orm": "0.45.4",
+    "next": "16.4.6",
+    "playwright": "1.65.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "recharts": "3.11.1",
+    "server-only": "0.0.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/eslintrc": "3.3.7",
+    "@playwright/test": "1.65.1",
+    "@tailwindcss/postcss": "4.3.5",
+    "@types/better-sqlite3": "9.6.0",
+    "@types/node": "22.20.7",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "drizzle-kit": "0.31.11",
+    "eslint": "9.39.5",
+    "eslint-config-next": "16.4.6",
+    "tailwindcss": "4.3.5",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
+  }
+}

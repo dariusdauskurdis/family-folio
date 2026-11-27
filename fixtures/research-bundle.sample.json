@@ -1,0 +1,142 @@
+{
+  "schemaVersion": 1,
+  "runId": "sample-2026-11-27-claude-01",
+  "agent": "claude-code",
+  "model": null,
+  "generatedAt": "2026-11-27T09:00:00Z",
+  "scope": "Fictional sample: shared prices, FX, news, events, research and analyses",
+  "quotes": [
+    {
+      "instrument": { "ticker": "EXMS", "mic": "XNAS" },
+      "price": "130.25",
+      "currency": "USD",
+      "marketTimestamp": "2026-11-26T21:00:00Z",
+      "retrievedAt": "2026-11-27T08:55:00Z",
+      "provider": "Example Exchange (fictional)",
+      "sourceUrl": "https://example.com/quotes/EXMS",
+      "quoteType": "close",
+      "session": "closed",
+      "delayMinutes": null
+    }
+  ],
+  "historicalPrices": [
+    {
+      "instrument": { "ticker": "EXMS", "mic": "XNAS" },
+      "currency": "USD",
+      "adjustment": "none",
+      "provider": "Example Exchange (fictional)",
+      "sourceUrl": "https://example.com/history/EXMS",
+      "retrievedAt": "2026-11-27T08:55:00Z",
+      "bars": [
+        { "date": "2026-11-24", "open": "126", "high": "128.5", "low": "125.1", "close": "127.9", "volume": "1000000" },
+        { "date": "2026-11-25", "open": "128", "high": "131", "low": "127.2", "close": "129.4" },
+        { "date": "2026-11-26", "close": "130.25" }
+      ]
+    }
+  ],
+  "fxRates": [
+    { "currency": "USD", "date": "2026-11-26", "nokPerUnit": "10.95", "provider": "Example Central Bank (fictional)", "sourceUrl": "https://example.com/fx/USD", "retrievedAt": "2026-11-27T08:50:00Z" },
+    { "currency": "USD", "date": "2026-11-25", "nokPerUnit": "10.91", "provider": "Example Central Bank (fictional)", "sourceUrl": "https://example.com/fx/USD", "retrievedAt": "2026-11-27T08:50:00Z" },
+    { "currency": "USD", "date": "2026-11-24", "nokPerUnit": "10.90", "provider": "Example Central Bank (fictional)", "sourceUrl": "https://example.com/fx/USD", "retrievedAt": "2026-11-27T08:50:00Z" }
+  ],
+  "news": [
+    {
+      "id": "n1",
+      "url": "https://example.com/news/exms-order-backlog?utm_source=feed",
+      "title": "Example Microsystems reports record order backlog for data-centre chips",
+      "publisher": "Example Wire",
+      "publishedAt": "2026-11-26T13:00:00Z",
+      "retrievedAt": "2026-11-27T08:52:00Z",
+      "summary": "Fictional story: the company said its order backlog rose 18% quarter on quarter.",
+      "relevance": "Directly affects revenue visibility for the largest holding.",
+      "classification": "fact",
+      "instruments": [{ "ticker": "EXMS", "mic": "XNAS" }]
+    },
+    {
+      "id": "n2",
+      "url": "https://example.com/news/central-bank-holds-rate",
+      "title": "Example central bank keeps policy rate unchanged",
+      "publisher": "Example Wire",
+      "publishedAt": "2026-11-25T10:00:00Z",
+      "retrievedAt": "2026-11-27T08:52:00Z",
+      "summary": "Fictional macro story about an unchanged policy rate.",
+      "relevance": "Affects NOK exchange rates and therefore NOK value of foreign holdings.",
+      "classification": "fact",
+      "instruments": [],
+      "topic": "Macro"
+    }
+  ],
+  "events": [
+    {
+      "id": "e1",
+      "instrument": { "ticker": "EXMS", "mic": "XNAS" },
+      "type": "earnings",
+      "title": "Q4 2026 results",
+      "date": "2027-02-04",
+      "time": "22:05",
+      "timezone": "Europe/Oslo",
+      "status": "estimated",
+      "sourceUrl": "https://example.com/ir/exms/calendar",
+      "relevance": "Guidance update for 2027 data-centre demand.",
+      "retrievedAt": "2026-11-27T08:53:00Z"
+    }
+  ],
+  "companyResearch": [
+    {
+      "id": "r-exms",
+      "instrument": { "ticker": "EXMS", "mic": "XNAS" },
+      "asOf": "2026-11-27T09:00:00Z",
+      "summary": "Fictional research summary: demand visibility improved; valuation already reflects strong growth.",
+      "evidence": [{ "statement": "Order backlog rose 18% quarter on quarter (company statement).", "sourceIds": ["s1"] }],
+      "risks": ["Customer concentration", "Export restrictions"],
+      "catalysts": ["Q4 results on 2027-02-04 (estimated)"],
+      "sourceIds": ["s1"]
+    }
+  ],
+  "portfolioAnalyses": [
+    {
+      "id": "a-family",
+      "scope": "family",
+      "asOf": "2026-11-27T09:00:00Z",
+      "transactionFingerprint": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+      "horizon": "12 months",
+      "analysis": {
+        "action": "REVIEW",
+        "summary": "Fictional: combined exposure is concentrated in one sector and one currency.",
+        "nextAction": "Review whether the combined USD exposure matches the household's goals before adding to it.",
+        "largestExposureNote": "Largest holding exceeds half of priced value.",
+        "facts": [{ "statement": "Order backlog rose 18% quarter on quarter.", "sourceIds": ["s1"] }],
+        "interpretations": ["Revenue visibility improved for the next two quarters."],
+        "scenarios": [],
+        "counterarguments": ["Strong backlog may already be reflected in the price."],
+        "risks": ["Sector concentration", "USD/NOK currency risk"],
+        "catalysts": ["Q4 results (estimated 2027-02-04)"],
+        "alternatives": ["Diversify new contributions into other sectors"],
+        "assumptions": ["No information about available cash or risk tolerance was provided."],
+        "invalidationConditions": ["Backlog declines in the next report"],
+        "nextReviewDate": "2027-02-05",
+        "dataLimitations": ["Fictional sample data."]
+      },
+      "sourceIds": ["s1"]
+    }
+  ],
+  "recommendations": [
+    {
+      "id": "rec-exms-family",
+      "scope": "family",
+      "instrument": { "ticker": "EXMS", "mic": "XNAS" },
+      "action": "HOLD",
+      "rationale": "Fictional: thesis intact; concentration argues against adding.",
+      "horizon": "12 months",
+      "referencePrice": "130.25",
+      "referenceCurrency": "USD",
+      "referenceQuoteAt": "2026-11-26T21:00:00Z",
+      "invalidationConditions": ["Backlog declines"],
+      "analysisId": "a-family"
+    }
+  ],
+  "sources": [
+    { "id": "s1", "url": "https://example.com/ir/exms/q3-2026", "title": "Q3 2026 shareholder letter (fictional)", "publisher": "Example Microsystems", "publishedAt": "2026-11-26T12:00:00Z", "retrievedAt": "2026-11-27T08:51:00Z" }
+  ],
+  "warnings": ["Sample bundle: all data is fictional."]
+}
