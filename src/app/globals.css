@@ -114,6 +114,13 @@
   .empty { display: grid; place-items: center; text-align: center; min-height: 200px; color: var(--color-muted); padding: 20px; gap: 8px; }
   .empty strong { color: var(--color-ink); }
 
+  .alloc-count { font-size: 12px; }
+  .alloc-list { list-style: none; margin: 14px 0 0; padding: 0; font-size: 12px; }
+  .alloc-list .legend-row { display: grid; grid-template-columns: 52px 1fr 64px 76px; gap: 10px; align-items: center; margin: 0; padding: 5px 0; }
+  .alloc-ticker { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .alloc-bar { display: block; height: 6px; border-radius: 3px; background: #edf0f5; overflow: hidden; }
+  .alloc-bar span { display: block; height: 100%; border-radius: 3px; background: #4d86b9; }
+  .alloc-pct, .alloc-nok { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .donut-layout { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; justify-content: center; margin-top: 22px; }
   .donut-layout svg { width: 185px; height: 185px; flex-shrink: 0; }
   .legend { flex: 1; min-width: 120px; margin: 0; padding: 0; list-style: none; }

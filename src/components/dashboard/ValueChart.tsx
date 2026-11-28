@@ -3,7 +3,8 @@
 import { useMemo, useState } from "react";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { DashboardView } from "@/lib/services/dashboard-data";
-import { fmtDate, fmtShortDate, nok } from "@/lib/format";
+import type { HistoryPoint } from "@/lib/finance/history";
+import { fmtDate, fmtMonthYear, fmtShortDate, nok } from "@/lib/format";
 
 const RANGES = [
   { id: "1W", days: 7 },
@@ -22,21 +23,27 @@ function compact(v: number) {
   return String(Math.round(v));
 }
 
+function inRange(points: HistoryPoint[], id: RangeId, today: string): HistoryPoint[] {
+  const days = RANGES.find((r) => r.id === id)!.days;
+  if (!Number.isFinite(days)) return points;
+  const from = new Date(Date.parse(`${today}T00:00:00Z`) - days * 86_400_000).toISOString().slice(0, 10);
+  return points.filter((p) => p.date >= from);
+}
+
 export function ValueChart({ view }: { view: DashboardView }) {
-  const [range, setRange] = useState<RangeId>("1M");
   const points = view.history.points;
-  const visible = useMemo(() => {
-    if (!points.length) return [];
-    const days = RANGES.find((r) => r.id === range)!.days;
-    if (!Number.isFinite(days)) return points;
-    const from = new Date(Date.parse(`${view.generatedAt.slice(0, 10)}T00:00:00Z`) - days * 86_400_000).toISOString().slice(0, 10);
-    return points.filter((p) => p.date >= from);
-  }, [points, range, view.generatedAt]);
-  const gaps = visible.filter((p) => p.valueNok === null);
+  const today = view.generatedAt.slice(0, 10);
+  // Open on the shortest range (from 1M) with at least two complete points, not an empty chart.
+  const [range, setRange] = useState<RangeId>(() => {
+    const preferred = RANGES.slice(1).find((r) => inRange(points, r.id, today).filter((p) => p.valueNok !== null).length >= 2);
+    return preferred?.id ?? "ALL";
+  });
+  const visible = useMemo(() => inRange(points, range, today), [points, range, today]);
+  // Only days on which every holding has a close and FX rate are plotted: a sum that leaves out
+  // unpriced holdings would show a value the portfolio never had.
+  const lastComplete = points.filter((p) => p.valueNok !== null).at(-1)?.date ?? null;
   const valued = visible.filter((p) => p.valueNok !== null);
-  const partial = visible.filter((p) => p.partialNok !== null);
-  const missingTickers = [...new Set(gaps.flatMap((g) => g.missing))];
-  const latest = valued.at(-1)?.valueNok ?? partial.at(-1)?.partialNok ?? null;
+  const latest = valued.at(-1)?.valueNok ?? null;
 
   let body: React.ReactNode;
   if (!view.hasTransactions) {
@@ -57,20 +64,23 @@ export function ValueChart({ view }: { view: DashboardView }) {
         </div>
       </div>
     );
-  } else if (valued.length === 0 && partial.length === 0) {
+  } else if (valued.length === 0) {
     body = (
       <div className="empty chart-box">
         <div>
-          <strong>No complete observations in this range</strong>
-          <p>{gaps.length ? `Missing closes or FX for ${missingTickers.join(", ")}.` : "Choose a longer range."}</p>
+          <strong>No fully priced days in this range</strong>
+          <p>
+            {lastComplete ? `Latest day with a price for every holding: ${fmtDate(lastComplete)}. ` : ""}
+            Import daily closes with a research update (see instructions/update-prices.md).
+          </p>
         </div>
       </div>
     );
   } else {
     body = (
-      <div className="chart-box" role="img" aria-label={`Portfolio market value chart, ${range}, from ${fmtDate(visible[0]!.date)} to ${fmtDate(visible.at(-1)!.date)}. Latest ${valued.length ? "value" : "partial value"} ${nok(latest)}.${partial.length ? ` Dashed series excludes ${missingTickers.join(", ")}.` : ""}`}>
+      <div className="chart-box" role="img" aria-label={`Portfolio market value chart, ${range}, from ${fmtDate(visible[0]!.date)} to ${fmtDate(visible.at(-1)!.date)}. Latest value ${nok(latest)}.`}>
         <ResponsiveContainer width="100%" height="100%">
-          <AreaChart data={visible} margin={{ top: 10, right: 8, bottom: 0, left: 0 }}>
+          <AreaChart data={valued} margin={{ top: 10, right: 8, bottom: 0, left: 0 }}>
             <defs>
               <linearGradient id="ffValue" x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stopColor="#4d86b9" stopOpacity={0.22} />
@@ -78,17 +88,14 @@ export function ValueChart({ view }: { view: DashboardView }) {
               </linearGradient>
             </defs>
             <CartesianGrid vertical={false} stroke="#e7ecf3" strokeDasharray="4 4" />
-            <XAxis dataKey="date" tickFormatter={fmtShortDate} tick={{ fontSize: 11, fill: "#8794a7" }} axisLine={false} tickLine={false} minTickGap={40} />
+            <XAxis dataKey="date" tickFormatter={range === "1Y" || range === "ALL" ? fmtMonthYear : fmtShortDate} tick={{ fontSize: 11, fill: "#8794a7" }} axisLine={false} tickLine={false} minTickGap={40} />
             <YAxis tickFormatter={compact} tick={{ fontSize: 11, fill: "#8794a7" }} axisLine={false} tickLine={false} width={48} domain={["auto", "auto"]} />
             <Tooltip
-              formatter={(v, key) => [nok(v as number), key === "partialNok" ? `Partial — excludes ${missingTickers.join(", ")}` : "Market value"]}
+              formatter={(v) => [nok(v as number), "Market value"]}
               labelFormatter={(l) => fmtDate(String(l))}
               contentStyle={{ borderRadius: 8, border: "1px solid #e3e8f0", fontSize: 12 }}
             />
-            <Area type="monotone" dataKey="valueNok" stroke="#306b9f" strokeWidth={2.4} fill="url(#ffValue)" connectNulls={false} isAnimationActive={false} dot={valued.length < 3} />
-            {partial.length > 0 && (
-              <Area type="monotone" dataKey="partialNok" stroke="#8794a7" strokeWidth={2} strokeDasharray="5 4" fill="none" connectNulls={false} isAnimationActive={false} dot={partial.length < 3} />
-            )}
+            <Area type="linear" dataKey="valueNok" stroke="#306b9f" strokeWidth={2.4} fill="url(#ffValue)" isAnimationActive={false} dot={valued.length < 3} />
           </AreaChart>
         </ResponsiveContainer>
       </div>
@@ -109,12 +116,7 @@ export function ValueChart({ view }: { view: DashboardView }) {
       </div>
       {body}
       <small className="chart-caption">
-        Market value from daily closes · NOK · buys and sells change value (not investment return)
-        {gaps.length > 0 && (
-          <span style={{ color: "#976500" }}>
-            {" "}· ⚠ {partial.length ? `Dashed line is partial: excludes ${missingTickers.join(", ")} (no price/FX data) on ${gaps.length} day${gaps.length > 1 ? "s" : ""}` : `${gaps.length} day${gaps.length > 1 ? "s" : ""} not shown: missing ${missingTickers.join(", ")} data`}
-          </span>
-        )}
+        Market value on days with a price for every holding · NOK · buys and sells change value (not investment return)
       </small>
     </div>
   );

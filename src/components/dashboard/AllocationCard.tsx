@@ -1,14 +1,15 @@
 import type { DashboardView } from "@/lib/services/dashboard-data";
-import { AllocationLegend, Donut } from "@/components/charts/Donut";
 import { nok, pct } from "@/lib/format";
 
 export function AllocationCard({ view }: { view: DashboardView }) {
   const a = view.allocation;
   const active = view.metrics.activeCount;
+  const max = Math.max(...a.slices.map((s) => Number(s.pct)), 0);
   return (
     <div className="card" data-testid="allocation">
       <div className="heading">
         <h2>Allocation</h2>
+        {active > 0 && <span className="muted alloc-count">{active} compan{active > 1 ? "ies" : "y"}</span>}
       </div>
       {active === 0 ? (
         <p className="muted" style={{ marginTop: 12 }}>No active investments.</p>
@@ -18,25 +19,24 @@ export function AllocationCard({ view }: { view: DashboardView }) {
         </p>
       ) : (
         <>
-          <div className="donut-layout">
-            <Donut slices={a.slices} centerValue={active} />
-            <AllocationLegend slices={a.slices} />
-          </div>
+          <ul className="alloc-list" aria-label="Allocation by company (share of known active market value)">
+            {a.slices.map((s) => (
+              <li className="legend-row" key={s.instrumentId} title={s.name}>
+                <span className="alloc-ticker">{s.ticker}</span>
+                <span className="alloc-bar" aria-hidden="true">
+                  <span style={{ width: `${max > 0 ? (Number(s.pct) / max) * 100 : 0}%` }} />
+                </span>
+                <b className="alloc-pct">{pct(s.pct, { digits: 3 })}</b>
+                <span className="muted alloc-nok">{nok(s.valueNok)}</span>
+              </li>
+            ))}
+          </ul>
           {!a.complete && (
             <p className="notice notice-inline" role="note">
               ⚠ Partial allocation: {a.missingTickers.join(", ")} {a.missingTickers.length > 1 ? "have" : "has"} no valid price or FX rate and {a.missingTickers.length > 1 ? "are" : "is"} excluded.
               Percentages are of known market value ({nok(a.totalKnownNok)}).
             </p>
           )}
-          <div className="sr-only"><table>
-            <caption>Allocation by company (share of known active market value)</caption>
-            <thead><tr><th>Company</th><th>Share</th><th>Value NOK</th></tr></thead>
-            <tbody>
-              {a.slices.map((s) => (
-                <tr key={s.instrumentId}><td>{s.ticker} {s.name}</td><td>{pct(s.pct, { digits: 1 })}</td><td>{nok(s.valueNok)}</td></tr>
-              ))}
-            </tbody>
-          </table></div>
         </>
       )}
     </div>

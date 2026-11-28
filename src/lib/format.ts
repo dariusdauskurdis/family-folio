@@ -61,6 +61,11 @@ export function fmtDateTime(iso: string | null | undefined): string {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? iso : dateTimeFmt.format(d);
 }
+const monthYear = new Intl.DateTimeFormat("en-GB", { month: "short", year: "numeric", timeZone: "UTC" });
+export function fmtMonthYear(day: string): string {
+  return monthYear.format(new Date(`${day}T12:00:00Z`));
+}
+
 export function fmtShortDate(day: string): string {
   return shortDate.format(new Date(`${day}T12:00:00Z`));
 }

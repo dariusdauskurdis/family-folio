@@ -129,7 +129,8 @@ test.describe("dashboard layout and scope switching (read-only)", () => {
     await expect(page.getByTestId("row-GLCR")).toContainText("No quote");
     await expect(page.getByTestId("metric-value")).toContainText("Partial: GLCR not priced");
     await expect(page.getByTestId("allocation")).toContainText("Partial allocation");
-    await expect(page.getByTestId("value-chart")).toContainText("excludes GLCR");
+    // The value chart never plots a sum that leaves GLCR out.
+    await expect(page.getByTestId("value-chart")).not.toContainText("excludes");
   });
 
   test("company detail opens with the keyboard, shows owners in Family, closes with Escape and restores focus", async ({ page }) => {
