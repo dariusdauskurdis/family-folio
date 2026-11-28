@@ -3,7 +3,7 @@
  *
  * Conventions:
  * - A transaction belongs to the calendar year of its execution date (UTC), matching history.ts.
- * - Realized P/L of year Y = sum of realized gains of the SELLs executed in Y, using the same
+ * - Realized P/L of year Y = sum of realized gains of the SELLs (and BANKRUPTCY write-offs and CASH_IN_LIEU cash) executed in Y, using the same
  *   moving weighted-average cost ledger as the dashboard (not the Norwegian tax basis).
  * - Unrealized P/L at the end of a past year Y = market value of the holdings at 31 Dec Y minus
  *   their open cost basis at that date. Market value uses the last raw daily close and FX rate
@@ -11,7 +11,8 @@
  *   unrealized figure is null (the priced part is returned separately, labelled partial).
  * - For the current year the "year-end" is now, valued with the caller's current NOK unit prices.
  * - Change in unrealized during Y = unrealized(end of Y) − unrealized(end of Y−1); zero before the
- *   first transaction. Null if either side is unknown.
+ *   first transaction. Null if either side is unknown; then partialUnrealizedChangeNok gives the change
+ *   over the companies valued at both year-ends (a company not held counts as 0), excluding the rest.
  */
 import { type Dec, ZERO, dec } from "./decimal";
 import { applyTx, compareTx, type LedgerTx, type PositionState, positionKey } from "./ledger";
@@ -36,6 +37,13 @@ export interface YearRow {
   /** ISO date the unrealized figures are measured at (31 Dec, or today for the current year). */
   asOf: string;
   realizedNok: string;
+  /** Part of realizedNok from bankruptcy write-offs. */
+  writeOffNok: string;
+  /**
+   * Cost of fractional shares removed after reverse splits (CASH_IN_LIEU), as a negative number.
+   * Not part of realizedNok: like DNB, the cost leaves without a realized loss (cash received is realized).
+   */
+  fractionNok: string;
   sells: number;
   openCostNok: string;
   valueNok: string | null;
@@ -44,6 +52,12 @@ export interface YearRow {
   partialUnrealizedNok: string | null;
   missing: string[];
   unrealizedChangeNok: string | null;
+  /**
+   * Set when unrealizedChangeNok is null but some holdings can be compared: the change over the
+   * companies valued (or not held) at both year-ends. changeExcluded lists the companies left out.
+   */
+  partialUnrealizedChangeNok: string | null;
+  changeExcluded: string[];
   instruments: YearInstrumentRow[];
 }
 
@@ -105,11 +119,15 @@ export function buildYearly(params: YearlyParams): YearRow[] {
   const out: YearRow[] = [];
   let idx = 0;
   let prevUnrealized: Dec | null = ZERO;
+  /** Per-instrument unrealized at the previous year-end; null = held but not valued. */
+  let prevRows = new Map<string, Dec | null>();
   for (let year = firstYear; year <= lastYear; year++) {
     const isCurrent = year === currentYear;
     const end = isCurrent ? params.today : `${year}-12-31`;
     const perInstrument = new Map<string, Acc>();
     let realized = ZERO;
+    let writeOff = ZERO;
+    let fraction = ZERO;
     let sells = 0;
     while (idx < txs.length && Number(txs[idx]!.executedAt.slice(0, 4)) <= year) {
       const tx = txs[idx++]!;
@@ -117,17 +135,21 @@ export function buildYearly(params: YearlyParams): YearRow[] {
       const before = positions.get(key) ?? {
         accountId: tx.accountId, instrumentId: tx.instrumentId, currency: tx.currency,
         quantity: ZERO, costNative: ZERO, costNok: ZERO, realizedNok: ZERO, investedNok: ZERO, proceedsNok: ZERO,
-        txCount: 0, firstExecutedAt: null, lastExecutedAt: null,
+        txCount: 0, firstExecutedAt: null, lastExecutedAt: null, bankruptAt: null, convertedAt: null, droppedCostNok: ZERO,
       };
       const after = applyTx(before, tx);
       positions.set(key, after);
-      if (tx.type === "SELL") {
+      if (tx.type === "SELL" || tx.type === "BANKRUPTCY" || tx.type === "CASH_IN_LIEU") {
+        // A bankruptcy or fractional payout realizes P/L, but is not counted as a sale.
         const gain = after.realizedNok.minus(before.realizedNok);
+        const sale = tx.type === "SELL" ? 1 : 0;
         realized = realized.plus(gain);
-        sells++;
+        if (tx.type === "BANKRUPTCY") writeOff = writeOff.plus(gain);
+        if (tx.type === "CASH_IN_LIEU") fraction = fraction.minus(after.droppedCostNok.minus(before.droppedCostNok));
+        sells += sale;
         const a = perInstrument.get(tx.instrumentId) ?? { realized: ZERO, sells: 0 };
         a.realized = a.realized.plus(gain);
-        a.sells++;
+        a.sells += sale;
         perInstrument.set(tx.instrumentId, a);
       }
     }
@@ -158,11 +180,32 @@ export function buildYearly(params: YearlyParams): YearRow[] {
       };
     }).sort((a, b) => a.ticker.localeCompare(b.ticker));
 
+    const rowUnrealized = new Map<string, Dec | null>([...snap.rows].map(([id, h]) => [id, h.value ? h.value.minus(h.cost) : null]));
+    let partialChange: Dec | null = null;
+    const changeExcluded: string[] = [];
+    if (!(snap.unrealized && prevUnrealized)) {
+      let sum = ZERO, compared = 0;
+      for (const id of new Set([...rowUnrealized.keys(), ...prevRows.keys()])) {
+        const now = rowUnrealized.has(id) ? rowUnrealized.get(id)! : ZERO; // not held = 0 unrealized
+        const before = prevRows.has(id) ? prevRows.get(id)! : ZERO;
+        if (now === null || before === null) {
+          changeExcluded.push(params.instruments.get(id)?.ticker ?? id);
+          continue;
+        }
+        sum = sum.plus(now.minus(before));
+        compared++;
+      }
+      if (compared > 0) partialChange = sum;
+      changeExcluded.sort();
+    }
+
     out.push({
       year,
       isCurrent,
       asOf: end,
       realizedNok: realized.toFixed(),
+      writeOffNok: writeOff.toFixed(),
+      fractionNok: fraction.toFixed(),
       sells,
       openCostNok: snap.cost.toFixed(),
       valueNok: snap.value ? snap.value.toFixed() : null,
@@ -170,9 +213,12 @@ export function buildYearly(params: YearlyParams): YearRow[] {
       partialUnrealizedNok: snap.missing.length && snap.rows.size > snap.missing.length ? snap.pricedUnrealized.toFixed() : null,
       missing: snap.missing,
       unrealizedChangeNok: snap.unrealized && prevUnrealized ? snap.unrealized.minus(prevUnrealized).toFixed() : null,
+      partialUnrealizedChangeNok: partialChange ? partialChange.toFixed() : null,
+      changeExcluded,
       instruments,
     });
     prevUnrealized = snap.unrealized;
+    prevRows = rowUnrealized;
   }
   return out.reverse();
 }

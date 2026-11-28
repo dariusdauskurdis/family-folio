@@ -471,7 +471,7 @@ export interface TransactionView {
   accountType: string;
   instrumentId: string;
   ticker: string;
-  type: "BUY" | "SELL" | "SPLIT";
+  type: "BUY" | "SELL" | "SPLIT" | "BANKRUPTCY" | "CONVERT_OUT" | "CONVERT_IN" | "CASH_IN_LIEU";
   executedAt: string;
   sequence: number;
   quantity: string;

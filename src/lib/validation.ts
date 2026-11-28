@@ -53,10 +53,11 @@ export const transactionInputSchema = z
     newAccount: newAccountSchema.optional(),
     instrumentId: z.string().min(1).optional(),
     newInstrument: newInstrumentSchema.optional(),
-    type: z.enum(["BUY", "SELL", "SPLIT"]),
+    type: z.enum(["BUY", "SELL", "SPLIT", "BANKRUPTCY", "CONVERT_OUT", "CONVERT_IN", "CASH_IN_LIEU"]),
     executedAt: isoDateTimeSchema,
     quantity: positiveDecimal,
-    price: positiveDecimal,
+    /** Zero only for a BANKRUPTCY, CONVERT_OUT or CASH_IN_LIEU (checked below). */
+    price: nonNegativeDecimal,
     currency: currencySchema,
     feeAmount: nonNegativeDecimal.default("0"),
     feeCurrency: currencySchema,
@@ -72,6 +73,29 @@ export const transactionInputSchema = z
     if (!v.instrumentId === !v.newInstrument) ctx.addIssue({ code: "custom", path: ["instrumentId"], message: "Choose an existing company or add a new one" });
     if (Date.parse(v.executedAt) > Date.now() + 5 * 60_000) ctx.addIssue({ code: "custom", path: ["executedAt"], message: "Execution date cannot be in the future" });
     if (Date.parse(v.executedAt) < Date.parse("1970-01-01T00:00:00Z")) ctx.addIssue({ code: "custom", path: ["executedAt"], message: "Execution date is too early" });
+    if (v.type === "BANKRUPTCY" || v.type === "CONVERT_OUT") {
+      // quantity = every share held (checked by the ledger); the shares leave at price 0.
+      const what = v.type === "BANKRUPTCY" ? "A bankruptcy" : "A conversion out";
+      if (!(DECIMAL_RE.test(String(v.price)) && dec(v.price).isZero())) ctx.addIssue({ code: "custom", path: ["price"], message: `${what} has price 0` });
+      if (!(DECIMAL_RE.test(String(v.feeAmount)) && dec(v.feeAmount).isZero())) ctx.addIssue({ code: "custom", path: ["feeAmount"], message: `${what} has no fee` });
+      if (!(DECIMAL_RE.test(String(v.fxRate)) && dec(v.fxRate).equals(1) && v.fxSource === "base")) ctx.addIssue({ code: "custom", path: ["fxRate"], message: `${what} uses FX rate 1 (base)` });
+      return;
+    }
+    if (v.type === "CASH_IN_LIEU") {
+      // quantity = the fractional share (checked by the ledger); price = cash per share, 0 when unknown.
+      if (!(DECIMAL_RE.test(String(v.feeAmount)) && dec(v.feeAmount).isZero())) ctx.addIssue({ code: "custom", path: ["feeAmount"], message: "A fractional-share payout has no fee" });
+      const zeroPrice = DECIMAL_RE.test(String(v.price)) && dec(v.price).isZero();
+      if ((zeroPrice || v.currency === "NOK") && !(DECIMAL_RE.test(String(v.fxRate)) && dec(v.fxRate).equals(1) && v.fxSource === "base")) ctx.addIssue({ code: "custom", path: ["fxRate"], message: "A zero or NOK payout uses FX rate 1 (base)" });
+      if (!zeroPrice && v.currency !== "NOK" && v.fxSource === "base") ctx.addIssue({ code: "custom", path: ["fxSource"], message: "A foreign-currency payout needs a broker or estimated FX rate" });
+      return;
+    }
+    if (DECIMAL_RE.test(String(v.price)) && dec(v.price).isZero()) ctx.addIssue({ code: "custom", path: ["price"], message: "Must be greater than zero" });
+    if (v.type === "CONVERT_IN") {
+      // price and FX carry the old holding's cost; no money changes hands.
+      if (!(DECIMAL_RE.test(String(v.feeAmount)) && dec(v.feeAmount).isZero())) ctx.addIssue({ code: "custom", path: ["feeAmount"], message: "A conversion has no fee" });
+      if (v.fxSource !== "base") ctx.addIssue({ code: "custom", path: ["fxSource"], message: "A conversion carries cost (FX source base)" });
+      return;
+    }
     if (v.type === "SPLIT") {
       // quantity = new shares, price = old shares; no money changes hands.
       if (!(DECIMAL_RE.test(String(v.feeAmount)) && dec(v.feeAmount).isZero())) ctx.addIssue({ code: "custom", path: ["feeAmount"], message: "A split has no fee" });

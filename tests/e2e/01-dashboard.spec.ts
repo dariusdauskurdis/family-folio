@@ -87,10 +87,40 @@ test.describe("dashboard layout and scope switching (read-only)", () => {
     await expect(page.getByTestId("row-NRDC")).toContainText("CLOSED");
     await expect(page.getByTestId("row-NRDC")).toContainText("Realized");
     await expect(page.getByTestId("portfolio-count")).toHaveText("· 1");
+    await page.getByTestId("filter-Bankrupt").click();
+    await expect(page.getByTestId("portfolio-count")).toHaveText("· 0");
+    await expect(page.getByTestId("portfolio-table")).toContainText("None of your companies has gone bankrupt.");
     await page.getByTestId("filter-All").click();
     await expect(page.getByTestId("portfolio-count")).toHaveText("· 3");
+    await expect(page.getByRole("group", { name: "Filter companies" }).getByRole("button")).toHaveText(["Holding now", "Sold", "Bankrupt", "All"]);
     expect(await page.locator(".metrics").innerText()).toEqual(metrics);
     expect(await page.getByTestId("allocation").innerText()).toEqual(alloc);
+  });
+
+  test("portfolio columns sort on click: first click, reverse, then original order", async ({ page }) => {
+    await page.goto("/");
+    await page.getByTestId("filter-All").click();
+    const table = page.getByTestId("portfolio-table");
+    const tickers = () => table.locator("tbody .symbol").allInnerTexts();
+    const original = await tickers();
+    const header = table.getByRole("columnheader", { name: /Company/ });
+    await header.getByRole("button").click();
+    await expect(header).toHaveAttribute("aria-sort", "ascending");
+    expect(await tickers()).toEqual([...original].sort((a, b) => a.localeCompare(b)));
+    await header.getByRole("button").click();
+    await expect(header).toHaveAttribute("aria-sort", "descending");
+    expect(await tickers()).toEqual([...original].sort((a, b) => b.localeCompare(a)));
+    await header.getByRole("button").click();
+    await expect(header).toHaveAttribute("aria-sort", "none");
+    expect(await tickers()).toEqual(original);
+    // Numbers sort largest first; the price line no longer shows the quote time.
+    const shares = table.getByRole("columnheader", { name: /Shares/ });
+    await shares.getByRole("button").click();
+    await expect(shares).toHaveAttribute("aria-sort", "descending");
+    await expect(table.locator("tbody")).not.toContainText("Close ·");
+    const yearly = page.getByTestId("yearly-table").getByRole("columnheader", { name: /Realized P\/L/ });
+    await yearly.getByRole("button").click();
+    await expect(yearly).toHaveAttribute("aria-sort", "descending");
   });
 
   test("missing quotes are disclosed, not treated as zero", async ({ page }) => {

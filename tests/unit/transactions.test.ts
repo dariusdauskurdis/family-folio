@@ -102,4 +102,16 @@ describe("transaction service", () => {
     expect(sell.type).toBe("SELL");
     expectError(() => deleteTransaction(db, db.select().from(transactions).all().find((t) => t.type === "SPLIT")!.id, "darius"), "LEDGER");
   });
+
+  it("records a bankruptcy write-off through the normal validation and blocks a zero price on trades", () => {
+    const buy = createTransaction(db, txInput({ quantity: "5", price: "100" }));
+    const ids = { accountId: buy.accountId, instrumentId: buy.instrumentId, newAccount: undefined, newInstrument: undefined };
+    const bust = { ...txInput(ids), type: "BANKRUPTCY", executedAt: "2026-02-01T22:59:00.000Z", quantity: "5", price: "0", feeAmount: "0", feeCurrency: "USD", fxRate: "1", fxSource: "base" };
+    expectError(() => createTransaction(db, { ...bust, price: "1" }), "VALIDATION");
+    expectError(() => createTransaction(db, { ...bust, fxRate: "10", fxSource: "broker" }), "VALIDATION");
+    expectError(() => createTransaction(db, { ...bust, quantity: "4" }), "LEDGER");
+    expectError(() => createTransaction(db, txInput({ ...ids, type: "SELL", executedAt: "2026-01-20T12:00:00.000Z", quantity: "1", price: "0" })), "VALIDATION");
+    expect(createTransaction(db, bust).type).toBe("BANKRUPTCY");
+    expectError(() => createTransaction(db, txInput({ ...ids, executedAt: "2026-03-01T12:00:00.000Z" })), "LEDGER");
+  });
 });

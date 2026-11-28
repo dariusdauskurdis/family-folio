@@ -16,7 +16,7 @@
  * - This is market value, not investment return: buys and sells change the value.
  */
 import { type Dec, ZERO, dec } from "./decimal";
-import { applySplit, compareTx, type LedgerTx } from "./ledger";
+import { applySplit, compareTx, FRACTION_DP, type LedgerTx } from "./ledger";
 
 export const PRICE_CARRY_DAYS = 4;
 export const FX_CARRY_DAYS = 4;
@@ -92,7 +92,9 @@ export function buildHistory(params: {
       const t = txs[txIdx]!;
       const q = dec(t.quantity);
       const prev = qty.get(t.instrumentId) ?? ZERO;
-      qty.set(t.instrumentId, t.type === "SPLIT" ? applySplit(prev, t) : t.type === "BUY" ? prev.plus(q) : prev.minus(q));
+      // A cash-in-lieu quantity is the fraction rounded to FRACTION_DP places (1/60 has no exact form): round the rest too.
+      const next = t.type === "SPLIT" ? applySplit(prev, t) : t.type === "BUY" || t.type === "CONVERT_IN" ? prev.plus(q) : prev.minus(q);
+      qty.set(t.instrumentId, t.type === "CASH_IN_LIEU" ? next.toDecimalPlaces(FRACTION_DP) : next);
       txIdx++;
     }
     let total = ZERO;

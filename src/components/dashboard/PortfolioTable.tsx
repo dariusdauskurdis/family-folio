@@ -1,13 +1,22 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import type { DashboardView, PositionView } from "@/lib/services/dashboard-data";
-import { actionBadgeClass, arrow, fmtDateTime, FX_STATUS_LABEL, gainClass, money, nok, num, pct, qty, QUOTE_STATUS_LABEL } from "@/lib/format";
+import { actionBadgeClass, arrow, fmtDate, fmtDateTime, FX_STATUS_LABEL, gainClass, money, nok, pct, qty, QUOTE_STATUS_LABEL } from "@/lib/format";
+import { n, type SortColumn, useSort } from "./useSort";
 
-export type Filter = "All" | "Active" | "Inactive";
-type SortKey = "company" | "shares" | "value" | "pl";
+export type Filter = "All" | "Active" | "Inactive" | "Bankrupt";
+
+const FILTERS: { key: Filter; label: string; title: string }[] = [
+  { key: "Active", label: "Holding now", title: "Companies you currently own shares in" },
+  { key: "Inactive", label: "Sold", title: "Companies you held before but have fully sold or exchanged for another company's shares" },
+  { key: "Bankrupt", label: "Bankrupt", title: "Companies that went bankrupt while you held them — the shares were written off" },
+  { key: "All", label: "All", title: "Every company you have ever held" },
+];
 
 export function AiView({ p }: { p: PositionView }) {
+  if (p.bankruptAt) return <span className="badge sell" title={`Bankrupt — shares written off on ${fmtDate(p.bankruptAt)}`}>BANKRUPT</span>;
+  if (p.convertedAt) return <span className="badge neutral" title={`Converted into another company's shares on ${fmtDate(p.convertedAt)}`}>CONVERTED</span>;
   if (!p.active) return <span className="badge muted">CLOSED</span>;
   const r = p.recommendation;
   if (!r) return <span className="muted" title="No analysis imported for this portfolio">—</span>;
@@ -23,57 +32,54 @@ export function PriceCell({ p }: { p: PositionView }) {
     return <span className="muted">{QUOTE_STATUS_LABEL[p.quote.status]}</span>;
   }
   const q = p.quote;
+  const stale = q.status === "stale";
+  // Source and time stay available on hover; the headline card shows the price date.
+  const info = `${QUOTE_STATUS_LABEL[q.status]}${q.delayMinutes ? ` ${q.delayMinutes}m` : ""} · ${fmtDateTime(q.marketTimestamp)}`;
   return (
-    <>
+    <span title={info}>
       {money(q.price, q.currency)}
-      <br />
-      <small style={q.status === "stale" ? { color: "#976500" } : undefined}>
-        {q.status === "stale" ? "⚠ " : ""}{QUOTE_STATUS_LABEL[q.status]}{q.delayMinutes ? ` ${q.delayMinutes}m` : ""} · {fmtDateTime(q.marketTimestamp)}
-      </small>
-    </>
+      {stale && <small style={{ color: "#976500" }} aria-label={info}> ⚠</small>}
+    </span>
   );
 }
 
-function sortValue(p: PositionView, key: SortKey): number | string {
-  switch (key) {
-    case "company": return p.instrument.ticker;
-    case "shares": return num(p.quantity) ?? 0;
-    case "value": return num(p.valueNok) ?? -Infinity;
-    case "pl": return num(p.unrealizedNok) ?? -Infinity;
+function matchesFilter(p: PositionView, filter: Filter): boolean {
+  switch (filter) {
+    case "All": return true;
+    case "Active": return p.active;
+    case "Inactive": return !p.active && !p.bankruptAt;
+    case "Bankrupt": return p.bankruptAt !== null;
   }
 }
 
-export function PortfolioTable({ view, filter, onFilter, onOpen }: { view: DashboardView; filter: Filter; onFilter: (f: Filter) => void; onOpen: (id: string) => void }) {
-  const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 } | null>(null);
-  const rows = useMemo(() => {
-    const list = view.positions.filter((p) => filter === "All" || (filter === "Active" ? p.active : !p.active));
-    if (!sort) return list;
-    return [...list].sort((a, b) => {
-      const x = sortValue(a, sort.key), y = sortValue(b, sort.key);
-      return (x < y ? -1 : x > y ? 1 : 0) * sort.dir;
-    });
-  }, [view.positions, filter, sort]);
+/** NOK per share, so prices and costs in different currencies sort together. */
+function perShareNok(total: string | null, p: PositionView): number | null {
+  const q = n(p.quantity), t = n(total);
+  return p.active && q && t !== null ? t / q : null;
+}
 
-  const header = (key: SortKey | null, label: string, num?: boolean) => {
-    if (!key) return <th scope="col" className={num ? "num" : undefined}>{label}</th>;
-    const dir = sort?.key === key ? sort.dir : 0;
-    return (
-      <th scope="col" className={num ? "num" : undefined} aria-sort={dir === 1 ? "ascending" : dir === -1 ? "descending" : "none"}>
-        <button type="button" className="sort-button" onClick={() => setSort(dir === 0 ? { key, dir: key === "company" ? 1 : -1 } : dir === -1 && key !== "company" ? { key, dir: 1 } : dir === 1 && key === "company" ? { key, dir: -1 } : null)}>
-          {label}{dir === 1 ? " ↑" : dir === -1 ? " ↓" : ""}
-        </button>
-      </th>
-    );
-  };
+const COLUMNS: SortColumn<PositionView>[] = [
+  { key: "company", label: "Company", value: (p) => p.instrument.ticker },
+  { key: "shares", label: "Shares", value: (p) => n(p.quantity) },
+  { key: "avg", label: "Avg. cost", value: (p) => perShareNok(p.costNok, p), title: "Sorted by average cost per share in NOK" },
+  { key: "price", label: "Current price", value: (p) => perShareNok(p.valueNok, p), title: "Sorted by price per share in NOK" },
+  { key: "value", label: "Value (NOK)", value: (p) => (p.active ? n(p.valueNok) : 0) },
+  { key: "pl", label: "Unrealized P/L", value: (p) => (p.active ? n(p.unrealizedNok) : n(p.realizedNok)) },
+  { key: "ai", label: "AI view", value: (p) => (p.bankruptAt ? "BANKRUPT" : p.convertedAt ? "CONVERTED" : !p.active ? "CLOSED" : p.recommendation?.action ?? null) },
+];
+
+export function PortfolioTable({ view, filter, onFilter, onOpen }: { view: DashboardView; filter: Filter; onFilter: (f: Filter) => void; onOpen: (id: string) => void }) {
+  const filtered = useMemo(() => view.positions.filter((p) => matchesFilter(p, filter)), [view.positions, filter]);
+  const { sorted: rows, header } = useSort(filtered, COLUMNS);
 
   return (
     <section className="card holdings" data-testid="portfolio-table">
       <div className="heading">
         <h2>Portfolio <small data-testid="portfolio-count">· {rows.length}</small></h2>
         <div className="ranges" role="group" aria-label="Filter companies">
-          {(["All", "Active", "Inactive"] as const).map((f) => (
-            <button key={f} type="button" className={f === filter ? "active" : ""} aria-pressed={f === filter} onClick={() => onFilter(f)} data-testid={`filter-${f}`}>
-              {f}
+          {FILTERS.map((f) => (
+            <button key={f.key} type="button" className={f.key === filter ? "active" : ""} aria-pressed={f.key === filter} title={f.title} onClick={() => onFilter(f.key)} data-testid={`filter-${f.key}`}>
+              {f.label}
             </button>
           ))}
         </div>
@@ -81,15 +87,7 @@ export function PortfolioTable({ view, filter, onFilter, onOpen }: { view: Dashb
       <div className="table-wrap">
         <table className="data">
           <thead>
-            <tr>
-              {header("company", "Company")}
-              {header("shares", "Shares")}
-              {header(null, "Avg. cost")}
-              {header(null, "Current price")}
-              {header("value", "Value (NOK)")}
-              {header("pl", "Unrealized P/L")}
-              {header(null, "AI view")}
-            </tr>
+            <tr>{COLUMNS.map(header)}</tr>
           </thead>
           <tbody>
             {rows.map((p) => (
@@ -124,7 +122,8 @@ export function PortfolioTable({ view, filter, onFilter, onOpen }: { view: Dashb
                 <td colSpan={7} className="muted" style={{ whiteSpace: "normal" }}>
                   {view.positions.length === 0
                     ? "No investments imported yet."
-                    : filter === "Inactive" ? "No closed positions." : "No companies match this filter."}
+                    : filter === "Inactive" ? "No sold positions."
+                    : filter === "Bankrupt" ? "None of your companies has gone bankrupt." : filter === "Active" ? "No companies held right now." : "No companies match this filter."}
                 </td>
               </tr>
             )}

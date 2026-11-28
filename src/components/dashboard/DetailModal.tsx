@@ -1,13 +1,15 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Modal } from "@/components/Modal";
 import { api } from "@/lib/api-client";
-import type { InstrumentDetail } from "@/lib/services/dashboard-data";
+import type { InstrumentDetail, TransactionView } from "@/lib/services/dashboard-data";
+import type { AccountSlice } from "@/lib/finance/valuation";
 import { actionBadgeClass, arrow, fmtDate, fmtDateTime, fmtShortDate, FX_STATUS_LABEL, gainClass, money, nok, pct, qty, QUOTE_STATUS_LABEL, splitLabel } from "@/lib/format";
 import type { Scope } from "@/lib/validation";
 import { EventItems, NewsItems } from "./NewsEvents";
+import { n, type SortColumn, useSort } from "./useSort";
 
 export function DetailModal({ instrumentId, scope, onClose }: { instrumentId: string | null; scope: Scope; onClose: () => void }) {
   const [detail, setDetail] = useState<InstrumentDetail | null>(null);
@@ -77,7 +79,7 @@ export function DetailModal({ instrumentId, scope, onClose }: { instrumentId: st
             {p ? (
               <>
                 <div className="kv">
-                  <div><small>Shares</small><b>{qty(p.quantity)}</b><small>{p.active ? "Active" : "CLOSED"}</small></div>
+                  <div><small>Shares</small><b>{qty(p.quantity)}</b><small>{p.active ? "Active" : p.bankruptAt ? `BANKRUPT · written off ${fmtDate(p.bankruptAt)}` : p.convertedAt ? `CONVERTED · ${fmtDate(p.convertedAt)}` : "CLOSED"}</small></div>
                   <div><small>Avg. cost (incl. fees)</small><b>{p.active && p.avgCostNative ? money(p.avgCostNative, d.instrument.currency) : "—"}</b></div>
                   <div><small>Open cost basis</small><b>{nok(p.costNok)}</b></div>
                   <div><small>Value (NOK)</small><b>{p.valueNok !== null ? nok(p.valueNok) : "—"}</b></div>
@@ -86,14 +88,7 @@ export function DetailModal({ instrumentId, scope, onClose }: { instrumentId: st
                 </div>
                 {p.accounts.length > 1 || scope === "family" ? (
                   <div className="table-wrap" style={{ marginTop: 10 }}>
-                    <table className="data">
-                      <thead><tr><th>Owner</th><th>Account</th><th className="num">Shares</th><th className="num">Open cost</th><th className="num">Realized</th></tr></thead>
-                      <tbody>
-                        {p.accounts.map((a) => (
-                          <tr key={a.accountId}><td>{a.profileId === "darius" ? "Darius" : "Rona"}</td><td>{a.accountName}</td><td className="num">{qty(a.quantity)}</td><td className="num">{nok(a.costNok)}</td><td className="num">{nok(a.realizedNok, { signed: true })}</td></tr>
-                        ))}
-                      </tbody>
-                    </table>
+                    <AccountsTable accounts={p.accounts} />
                   </div>
                 ) : null}
               </>
@@ -177,41 +172,7 @@ export function DetailModal({ instrumentId, scope, onClose }: { instrumentId: st
             <h3>{scope === "family" ? "All family transactions" : "Transactions"}</h3>
             {d.transactions.length ? (
               <div className="table-wrap">
-                <table className="data" data-testid="detail-transactions">
-                  <thead>
-                    <tr>
-                      <th>Date</th>
-                      {scope === "family" && <th>Owner</th>}
-                      <th>Account</th><th>Type</th><th className="num">Shares</th><th className="num">Price</th><th className="num">Fee</th><th className="num">FX</th><th>Ref / notes</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {d.transactions.map((t) => (
-                      <tr key={t.id}>
-                        <td>{fmtDateTime(t.executedAt)}</td>
-                        {scope === "family" && <td>{t.ownerName}</td>}
-                        <td>{t.accountName}</td>
-                        <td><span className={t.type === "BUY" ? "badge" : t.type === "SELL" ? "badge sell" : "badge muted"}>{t.type}</span></td>
-                        {t.type === "SPLIT" ? (
-                          <>
-                            <td className="num">{splitLabel(t)}</td>
-                            <td className="num">—</td>
-                            <td className="num">—</td>
-                            <td className="num">—</td>
-                          </>
-                        ) : (
-                          <>
-                            <td className="num">{qty(t.quantity)}</td>
-                            <td className="num">{money(t.price, t.currency)}</td>
-                            <td className="num">{money(t.feeAmount, t.feeCurrency)}</td>
-                            <td className="num">{t.fxRate}<br /><small>{t.fxSource}</small></td>
-                          </>
-                        )}
-                        <td style={{ whiteSpace: "normal", maxWidth: 200 }}><small>{[t.brokerReference, t.notes].filter(Boolean).join(" · ") || "—"}</small></td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                <TransactionsTable transactions={d.transactions} scope={scope} />
               </div>
             ) : (
               <p className="muted">No transactions in this portfolio.</p>
@@ -220,5 +181,93 @@ export function DetailModal({ instrumentId, scope, onClose }: { instrumentId: st
         </>
       )}
     </Modal>
+  );
+}
+
+const ACCOUNT_COLUMNS: SortColumn<AccountSlice>[] = [
+  { key: "owner", label: "Owner", value: (a) => (a.profileId === "darius" ? "Darius" : "Rona") },
+  { key: "account", label: "Account", value: (a) => a.accountName },
+  { key: "shares", label: "Shares", num: true, value: (a) => n(a.quantity) },
+  { key: "cost", label: "Open cost", num: true, value: (a) => n(a.costNok) },
+  { key: "realized", label: "Realized", num: true, value: (a) => n(a.realizedNok) },
+];
+
+function AccountsTable({ accounts }: { accounts: AccountSlice[] }) {
+  const { sorted, header } = useSort(accounts, ACCOUNT_COLUMNS);
+  return (
+    <table className="data">
+      <thead><tr>{ACCOUNT_COLUMNS.map(header)}</tr></thead>
+      <tbody>
+        {sorted.map((a) => (
+          <tr key={a.accountId}><td>{a.profileId === "darius" ? "Darius" : "Rona"}</td><td>{a.accountName}</td><td className="num">{qty(a.quantity)}</td><td className="num">{nok(a.costNok)}</td><td className="num">{nok(a.realizedNok, { signed: true })}</td></tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+const TYPE_LABEL: Partial<Record<TransactionView["type"], string>> = { CASH_IN_LIEU: "FRACTION PAID" };
+/** Price/fee/FX only mean money for trades and fractional payouts. */
+const isTrade = (t: TransactionView) => t.type === "BUY" || t.type === "SELL" || t.type === "CASH_IN_LIEU";
+
+function TransactionsTable({ transactions, scope }: { transactions: TransactionView[]; scope: Scope }) {
+  const columns = useMemo<SortColumn<TransactionView>[]>(() => [
+    { key: "date", label: "Date", value: (t) => t.executedAt },
+    ...(scope === "family" ? [{ key: "owner", label: "Owner", value: (t: TransactionView) => t.ownerName }] : []),
+    { key: "account", label: "Account", value: (t) => t.accountName },
+    { key: "type", label: "Type", value: (t) => TYPE_LABEL[t.type] ?? t.type },
+    { key: "shares", label: "Shares", num: true, value: (t) => (t.type === "SPLIT" ? null : n(t.quantity)) },
+    { key: "price", label: "Price", num: true, value: (t) => (isTrade(t) ? n(t.price) : null) },
+    { key: "fee", label: "Fee", num: true, value: (t) => (t.type === "BUY" || t.type === "SELL" ? n(t.feeAmount) : null) },
+    { key: "fx", label: "FX", num: true, value: (t) => (isTrade(t) && t.fxSource !== "base" ? n(t.fxRate) : null) },
+    { key: "notes", label: "Ref / notes", value: (t) => [t.brokerReference, t.notes].filter(Boolean).join(" · ") || null },
+  ], [scope]);
+  const { sorted, header } = useSort(transactions, columns);
+  return (
+    <table className="data" data-testid="detail-transactions">
+      <thead>
+        <tr>{columns.map(header)}</tr>
+      </thead>
+      <tbody>
+        {sorted.map((t) => (
+          <tr key={t.id}>
+            <td>{fmtDateTime(t.executedAt)}</td>
+            {scope === "family" && <td>{t.ownerName}</td>}
+            <td>{t.accountName}</td>
+            <td><span className={t.type === "BUY" ? "badge" : t.type === "SELL" || t.type === "BANKRUPTCY" || t.type === "CASH_IN_LIEU" ? "badge sell" : "badge muted"}>{TYPE_LABEL[t.type] ?? t.type}</span></td>
+            {t.type === "SPLIT" ? (
+              <>
+                <td className="num">{splitLabel(t)}</td>
+                <td className="num">—</td>
+                <td className="num">—</td>
+                <td className="num">—</td>
+              </>
+            ) : t.type === "CASH_IN_LIEU" ? (
+              <>
+                <td className="num">{qty(t.quantity)}<br /><small>fraction</small></td>
+                <td className="num">{Number(t.price) === 0 ? <small>cash not recorded</small> : money(t.price, t.currency)}</td>
+                <td className="num">—</td>
+                <td className="num">{t.fxSource === "base" ? "—" : t.fxRate}</td>
+              </>
+            ) : t.type === "BANKRUPTCY" || t.type === "CONVERT_OUT" ? (
+              <>
+                <td className="num">{qty(t.quantity)}<br /><small>{t.type === "BANKRUPTCY" ? "written off" : "exchanged"}</small></td>
+                <td className="num">—</td>
+                <td className="num">—</td>
+                <td className="num">—</td>
+              </>
+            ) : (
+              <>
+                <td className="num">{qty(t.quantity)}</td>
+                <td className="num">{money(t.price, t.currency)}</td>
+                <td className="num">{money(t.feeAmount, t.feeCurrency)}</td>
+                <td className="num">{t.fxRate}<br /><small>{t.fxSource}</small></td>
+              </>
+            )}
+            <td style={{ whiteSpace: "normal", maxWidth: 200 }}><small>{[t.brokerReference, t.notes].filter(Boolean).join(" · ") || "—"}</small></td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }

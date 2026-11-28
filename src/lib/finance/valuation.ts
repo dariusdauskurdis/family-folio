@@ -81,12 +81,21 @@ export interface AccountSlice {
   costNative: string;
   realizedNok: string;
   txCount: number;
+  bankruptAt: string | null;
+  convertedAt: string | null;
 }
 
 export interface ScopePosition {
   instrument: InstrumentInfo;
   color: string;
   active: boolean;
+  /**
+   * Set when no shares are held and the holding ended in a BANKRUPTCY write-off (latest write-off
+   * across the scope's accounts). Such a position is not counted as "sold".
+   */
+  bankruptAt: string | null;
+  /** Set when no shares are held and the last account to close did so by converting into another company. */
+  convertedAt: string | null;
   quantity: string;
   costNative: string;
   costNok: string;
@@ -176,6 +185,11 @@ export function aggregateScope(input: AggregateInput): ScopePosition[] {
       txCount += p.txCount;
     }
     const active = list.some((p) => p.quantity.greaterThan(0));
+    const writeOffs = list.map((p) => p.bankruptAt).filter((d): d is string => d !== null).sort();
+    const bankruptAt = !active ? writeOffs.at(-1) ?? null : null;
+    const lastClose = (p: PositionState) => p.lastExecutedAt ?? "";
+    const closedLast = !active ? [...list].sort((a, b) => lastClose(a).localeCompare(lastClose(b))).at(-1) : undefined;
+    const convertedAt = !bankruptAt && closedLast?.convertedAt && closedLast.convertedAt === closedLast.lastExecutedAt ? closedLast.convertedAt : null;
     const quote = input.quotes.get(instrumentId);
     const qStatus = classifyQuote(quote, instrument.currency, input.now);
     const fxRow = input.fx.get(instrument.currency);
@@ -192,6 +206,8 @@ export function aggregateScope(input: AggregateInput): ScopePosition[] {
       instrument,
       color: colorFor(instrumentId, input.instrumentOrder),
       active,
+      bankruptAt,
+      convertedAt,
       quantity: quantity.toFixed(),
       costNative: costNative.toFixed(),
       costNok: costNok.toFixed(),
@@ -209,6 +225,8 @@ export function aggregateScope(input: AggregateInput): ScopePosition[] {
           costNative: p.costNative.toFixed(),
           realizedNok: p.realizedNok.toFixed(),
           txCount: p.txCount,
+          bankruptAt: p.bankruptAt,
+          convertedAt: p.convertedAt,
         };
       }),
       quote: quote && qStatus !== "missing" ? { ...quote, status: qStatus } : { status: qStatus === "invalid" ? "invalid" : "missing" },

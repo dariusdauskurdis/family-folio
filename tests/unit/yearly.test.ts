@@ -33,6 +33,19 @@ describe("buildYearly", () => {
   });
   const byYear = new Map(rows.map((r) => [r.year, r]));
 
+  it("gives a partial change over companies valued at both year-ends when one is unpriced", () => {
+    const y = byYear.get(2026)!;
+    expect(y.unrealizedChangeNok).toBeNull();
+    // AAA: 4 × 1 500 − 4 000 = 2 000 now vs 6 × 130 × 11 − 6 000 = 2 580 at end-2025; BBB has no price now.
+    expect(y.partialUnrealizedChangeNok).toBe("-580");
+    expect(y.changeExcluded).toEqual(["BBB"]);
+    expect(byYear.get(2025)!.partialUnrealizedChangeNok).toBeNull(); // complete years need no partial figure
+  });
+
+  it("keeps write-offs at zero when only sales realize P/L", () => {
+    expect(byYear.get(2025)!.writeOffNok).toBe("0");
+  });
+
   it("lists years newest first and marks the current year", () => {
     expect(rows.map((r) => r.year)).toEqual([2026, 2025, 2024]);
     expect(byYear.get(2026)!.isCurrent).toBe(true);
@@ -71,5 +84,52 @@ describe("buildYearly", () => {
     const r = buildYearly({ txs: txs.slice(0, 1), instruments, closes: new Map(), fx: new Map(), currentUnitNok: new Map(), today: "2025-05-01" });
     expect(r.find((y) => y.year === 2024)!.unrealizedNok).toBeNull();
     expect(r.find((y) => y.year === 2024)!.missing).toEqual(["AAA"]);
+  });
+});
+
+describe("buildYearly with a bankruptcy", () => {
+  const rows = buildYearly({
+    txs: [
+      tx({ type: "BUY", quantity: "10", price: "100", executedAt: "2025-03-01T12:00:00Z" }), // cost 10 000 NOK
+      tx({ type: "BANKRUPTCY", quantity: "10", price: "0", fxRate: "1", executedAt: "2026-04-01T21:59:00Z" }),
+    ],
+    instruments,
+    closes: new Map([["usd1", [{ date: "2025-12-31", value: "50" }]]]),
+    fx: new Map([["USD", [{ date: "2025-12-31", value: "10" }]]]),
+    currentUnitNok: new Map(),
+    today: "2026-11-28",
+  });
+  const y2026 = rows.find((r) => r.year === 2026)!;
+
+  it("realizes the written-off cost in the bankruptcy year without counting a sale", () => {
+    expect(y2026.realizedNok).toBe("-10000");
+    expect(y2026.writeOffNok).toBe("-10000");
+    expect(y2026.sells).toBe(0);
+    expect(y2026.openCostNok).toBe("0");
+    expect(y2026.instruments.find((i) => i.ticker === "AAA")!.realizedNok).toBe("-10000");
+  });
+});
+
+describe("buildYearly with a fractional-share cash payout", () => {
+  const rows = buildYearly({
+    txs: [
+      tx({ type: "BUY", quantity: "10", price: "100", executedAt: "2025-03-01T12:00:00Z" }), // cost 10 000 NOK
+      tx({ type: "SPLIT", quantity: "1", price: "200", fxRate: "1", executedAt: "2026-04-19T22:00:00Z" }), // 0.05 shares
+      tx({ type: "CASH_IN_LIEU", quantity: "0.05", price: "0", fxRate: "1", executedAt: "2026-04-19T22:00:00Z" }),
+    ],
+    instruments,
+    closes: new Map([["usd1", [{ date: "2025-12-31", value: "50" }]]]),
+    fx: new Map([["USD", [{ date: "2025-12-31", value: "10" }]]]),
+    currentUnitNok: new Map(),
+    today: "2026-11-28",
+  });
+
+  it("drops the cost in the payout year without realizing it or counting a sale (broker method)", () => {
+    const y2026 = rows.find((r) => r.year === 2026)!;
+    expect(y2026.realizedNok).toBe("0");
+    expect(y2026.fractionNok).toBe("-10000");
+    expect(y2026.writeOffNok).toBe("0");
+    expect(y2026.sells).toBe(0);
+    expect(y2026.openCostNok).toBe("0");
   });
 });

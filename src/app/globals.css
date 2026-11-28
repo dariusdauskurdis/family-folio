@@ -80,6 +80,7 @@
   .item p { color: var(--color-soft); line-height: 1.6; margin-top: 6px; }
 
   .holdings { margin-top: 16px; }
+  .holdings table.data tbody tr:last-child td { border-bottom: 0; padding-bottom: 0; }
   .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
   table.data { width: 100%; border-collapse: collapse; white-space: nowrap; }
   table.data th { text-align: left; color: var(--color-muted); font-size: 12px; font-weight: 500; }
@@ -91,6 +92,12 @@
   .symbol { font-weight: 750; }
   .sort-button { border: 0; background: none; padding: 0; color: inherit; font-size: 12px; font-weight: 500; }
   .sort-button:hover:not(:disabled) { background: none; color: var(--color-ink); }
+  .sort-button { cursor: pointer; white-space: nowrap; }
+  .sort-button.sorted { color: var(--color-ink); font-weight: 600; }
+  .partial-figure { opacity: 0.85; }
+  .partial-tag { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: #976500; background: #fff6df; border-radius: 4px; padding: 1px 5px; vertical-align: middle; }
+  .sort-arrow { margin-left: 4px; opacity: 0.35; font-size: 11px; }
+  .sort-button.sorted .sort-arrow, .sort-button:hover .sort-arrow { opacity: 1; }
 
   .notice { font-size: 12px; background: #fff6df; color: #805b19; padding: 10px 14px; border-radius: 8px; margin-bottom: 16px; }
   .notice-inline { display: block; margin: 14px 0 0; }

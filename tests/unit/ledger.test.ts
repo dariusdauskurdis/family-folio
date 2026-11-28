@@ -248,3 +248,139 @@ describe("stock splits", () => {
     expect(validateLedger([buy, split])?.code).toBe("INVALID_VALUE");
   });
 });
+
+describe("bankruptcy write-offs", () => {
+  const instruments = new Map<string, InstrumentInfo>([["usd1", { id: "usd1", ticker: "BUST", mic: "XNAS", name: "Bust Co", currency: "USD", sector: null, country: null }]]);
+  const accounts = new Map([["acc-d", { id: "acc-d", name: "Main", profileId: "darius", accountType: "ordinary", broker: null }]]);
+  const scope = (txs: LedgerTx[]) => aggregateScope({
+    positions: buildPositions(txs).values(), accountIds: new Set(["acc-d"]), accounts, instruments, instrumentOrder: ["usd1"],
+    quotes: new Map(), fx: new Map(), now: new Date("2026-11-27T16:00:00Z"),
+  });
+
+  it("writes off every share held and realizes the remaining cost as a loss", () => {
+    const buy = tx({ type: "BUY", quantity: "10", price: "100", feeAmount: "5", fxRate: "10" }); // cost 10 050 NOK
+    const sell = tx({ type: "SELL", quantity: "4", price: "120", fxRate: "10" }); // +780 realized, 6 030 cost left
+    const bust = tx({ type: "BANKRUPTCY", quantity: "6", price: "0", fxRate: "1" });
+    const pos = buildPositions([buy, sell, bust]).get(positionKey("acc-d", "usd1"))!;
+    expect(pos.quantity.toFixed()).toBe("0");
+    expect(pos.costNok.toFixed()).toBe("0");
+    expect(pos.realizedNok.toFixed()).toBe("-5250");
+    expect(pos.bankruptAt).toBe(bust.executedAt);
+
+    const [p] = scope([buy, sell, bust]);
+    expect(p!.active).toBe(false);
+    expect(p!.bankruptAt).toBe(bust.executedAt);
+    expect(p!.valueNok).toBe("0");
+    expect(computeMetrics([p!]).realizedNok).toBe("-5250");
+  });
+
+  it("does not mark an ordinary full sale as bankrupt", () => {
+    const buy = tx({ type: "BUY", quantity: "2", price: "10", fxRate: "10" });
+    const sell = tx({ type: "SELL", quantity: "2", price: "10", fxRate: "10" });
+    expect(scope([buy, sell])[0]!.bankruptAt).toBeNull();
+  });
+
+  it("must write off exactly the shares held", () => {
+    const buy = tx({ type: "BUY", quantity: "10", price: "1", fxRate: "10" });
+    expect(validateLedger([buy, tx({ type: "BANKRUPTCY", quantity: "9", price: "0", fxRate: "1" })])?.code).toBe("INVALID_VALUE");
+    expect(validateLedger([tx({ type: "BANKRUPTCY", quantity: "1", price: "0", fxRate: "1" })])?.code).toBe("INVALID_VALUE");
+  });
+
+  it("rejects a non-zero price and any transaction after the write-off", () => {
+    const buy = tx({ type: "BUY", quantity: "1", price: "1", fxRate: "10" });
+    expect(validateLedger([buy, tx({ type: "BANKRUPTCY", quantity: "1", price: "1", fxRate: "1" })])?.code).toBe("INVALID_VALUE");
+    const bust = tx({ type: "BANKRUPTCY", quantity: "1", price: "0", fxRate: "1" });
+    const after = tx({ type: "BUY", quantity: "1", price: "1", fxRate: "10" });
+    expect(validateLedger([buy, bust, after])?.message).toMatch(/follow the bankruptcy/);
+  });
+});
+
+describe("conversions (mergers / share exchanges)", () => {
+  it("moves the whole holding out without realizing anything and carries the NOK cost into the new company", () => {
+    const buy = tx({ type: "BUY", quantity: "320", price: "1", feeAmount: "100", feeCurrency: "NOK", fxRate: "10" }); // 3 300 NOK
+    const out = tx({ type: "CONVERT_OUT", quantity: "320", price: "0", fxRate: "1" });
+    const old = buildPositions([buy, out]).get(positionKey("acc-d", "usd1"))!;
+    expect(old.quantity.toFixed()).toBe("0");
+    expect(old.costNok.toFixed()).toBe("0");
+    expect(old.realizedNok.toFixed()).toBe("0");
+    expect(old.convertedAt).toBe(out.executedAt);
+
+    const before = buildPositions([buy]).get(positionKey("acc-d", "usd1"))!;
+    const inTx = tx({
+      type: "CONVERT_IN", instrumentId: "usd2", quantity: "1", fxRate: before.costNok.dividedBy(before.costNative).toSignificantDigits(20).toFixed(),
+      price: before.costNative.dividedBy(1).toSignificantDigits(20).toFixed(),
+    });
+    const fresh = buildPositions([inTx]).get(positionKey("acc-d", "usd2"))!;
+    expect(fresh.quantity.toFixed()).toBe("1");
+    expect(fresh.costNok.toDecimalPlaces(6).toFixed()).toBe("3300");
+    expect(fresh.investedNok.toFixed()).toBe("0");
+  });
+
+  it("must remove exactly the shares held and allows later purchases", () => {
+    const buy = tx({ type: "BUY", quantity: "10", price: "1", fxRate: "10" });
+    expect(validateLedger([buy, tx({ type: "CONVERT_OUT", quantity: "9", price: "0", fxRate: "1" })])?.code).toBe("INVALID_VALUE");
+    const out = tx({ type: "CONVERT_OUT", quantity: "10", price: "0", fxRate: "1" });
+    expect(validateLedger([buy, out, tx({ type: "BUY", quantity: "1", price: "1", fxRate: "10" })])).toBeNull();
+  });
+
+  it("a converted position is labelled converted, not bankrupt", () => {
+    const instruments = new Map<string, InstrumentInfo>([["usd1", { id: "usd1", ticker: "OLD", mic: "XNAS", name: "Old Co", currency: "USD", sector: null, country: null }]]);
+    const buy = tx({ type: "BUY", quantity: "5", price: "1", fxRate: "10" });
+    const out = tx({ type: "CONVERT_OUT", quantity: "5", price: "0", fxRate: "1" });
+    const [p] = aggregateScope({
+      positions: buildPositions([buy, out]).values(), accountIds: new Set(["acc-d"]),
+      accounts: new Map([["acc-d", { id: "acc-d", name: "Main", profileId: "darius", accountType: "ordinary", broker: null }]]),
+      instruments, instrumentOrder: ["usd1"], quotes: new Map(), fx: new Map(), now: new Date("2026-11-27T16:00:00Z"),
+    });
+    expect(p!.active).toBe(false);
+    expect(p!.convertedAt).toBe(out.executedAt);
+    expect(p!.bankruptAt).toBeNull();
+  });
+});
+
+describe("cash in lieu of fractional shares", () => {
+  it("removes the whole position when a reverse split leaves only a fraction, dropping the cost without a realized loss", () => {
+    const buy = tx({ type: "BUY", quantity: "50", price: "5", currency: "NOK", feeCurrency: "NOK", fxRate: "1" }); // 250 NOK
+    const split = tx({ type: "SPLIT", quantity: "1", price: "100", currency: "NOK", feeCurrency: "NOK", fxRate: "1" });
+    const cash = tx({ type: "CASH_IN_LIEU", quantity: "0.5", price: "0", currency: "NOK", feeCurrency: "NOK", fxRate: "1" });
+    const pos = buildPositions([buy, split, cash]).get(positionKey("acc-d", "usd1"))!;
+    expect(pos.quantity.toFixed()).toBe("0");
+    expect(pos.costNok.toFixed()).toBe("0");
+    expect(pos.realizedNok.toFixed()).toBe("0");
+    expect(pos.droppedCostNok.toFixed()).toBe("250");
+    expect(pos.bankruptAt).toBeNull();
+    // Later buys and sells are allowed (unlike after a bankruptcy).
+    const later = tx({ type: "BUY", quantity: "100", price: "10", currency: "NOK", feeCurrency: "NOK", fxRate: "1" });
+    expect(validateLedger([buy, split, cash, later])).toBeNull();
+  });
+
+  it("keeps the whole shares and books cash for the fraction", () => {
+    const buy = tx({ type: "BUY", quantity: "21", price: "10", fxRate: "10" }); // 2 100 NOK
+    const split = tx({ type: "SPLIT", quantity: "1", price: "2", fxRate: "1" }); // 10.5 shares
+    const cash = tx({ type: "CASH_IN_LIEU", quantity: "0.5", price: "30", fxRate: "11" }); // 165 NOK
+    const pos = buildPositions([buy, split, cash]).get(positionKey("acc-d", "usd1"))!;
+    expect(pos.quantity.toFixed()).toBe("10");
+    expect(pos.costNok.toFixed()).toBe("2000");
+    expect(pos.realizedNok.toFixed()).toBe("165"); // cash received; the 100 NOK cost is dropped, not realized
+    expect(pos.droppedCostNok.toFixed()).toBe("100");
+  });
+
+  it("handles fractions without an exact decimal form (1 share, 1-for-60)", () => {
+    const buy = tx({ type: "BUY", quantity: "1", price: "0.54", fxRate: "10" });
+    const split = tx({ type: "SPLIT", quantity: "1", price: "60", fxRate: "1" });
+    const cash = tx({ type: "CASH_IN_LIEU", quantity: "0.01666666666666666667", price: "0", fxRate: "1" });
+    const pos = buildPositions([buy, split, cash]).get(positionKey("acc-d", "usd1"))!;
+    expect(pos.quantity.toFixed()).toBe("0");
+    expect(pos.realizedNok.toFixed()).toBe("0");
+    expect(pos.droppedCostNok.toFixed()).toBe("5.4");
+  });
+
+  it("rejects a wrong fraction, a fee, or a zero price with FX ≠ 1", () => {
+    const buy = tx({ type: "BUY", quantity: "10", price: "1", fxRate: "10" });
+    const split = tx({ type: "SPLIT", quantity: "1", price: "4", fxRate: "1" }); // 2.5 shares
+    expect(validateLedger([buy, split, tx({ type: "CASH_IN_LIEU", quantity: "0.4", price: "0", fxRate: "1" })])?.code).toBe("INVALID_VALUE");
+    expect(validateLedger([buy, tx({ type: "CASH_IN_LIEU", quantity: "0.5", price: "0", fxRate: "1" })])?.code).toBe("INVALID_VALUE");
+    expect(validateLedger([buy, split, tx({ type: "CASH_IN_LIEU", quantity: "0.5", price: "1", fxRate: "10", feeAmount: "1" })])?.code).toBe("INVALID_VALUE");
+    expect(validateLedger([buy, split, tx({ type: "CASH_IN_LIEU", quantity: "0.5", price: "0", fxRate: "10" })])?.code).toBe("INVALID_VALUE");
+  });
+});

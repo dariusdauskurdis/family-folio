@@ -194,12 +194,12 @@ export default async function ReportPage({ params, searchParams }: { params: Pro
 
       {opts.realized && (
         <section className="r-section r-break">
-          <h2>Realized P/L <small>sold shares, at execution FX</small></h2>
+          <h2>Realized P/L <small>sold and written-off shares, at execution FX</small></h2>
           <table className="r-table">
             <thead><tr><th>Company</th><th>Status</th><th className="num">Realized P/L (NOK)</th></tr></thead>
             <tbody>
               {realizedRows.map((p) => (
-                <tr key={p.instrument.id}><td><b>{p.instrument.ticker}</b><span className="r-sub">{p.instrument.name}</span></td><td>{p.active ? "Still held" : <span className="muted">Closed</span>}</td><td className={`num ${gainClass(p.realizedNok)}`}>{H(nok(p.realizedNok, { signed: true }))}</td></tr>
+                <tr key={p.instrument.id}><td><b>{p.instrument.ticker}</b><span className="r-sub">{p.instrument.name}</span></td><td>{p.active ? "Still held" : p.bankruptAt ? <span className="r-sell">Bankrupt {fmtDate(p.bankruptAt)}</span> : p.convertedAt ? <span className="muted">Converted {fmtDate(p.convertedAt)}</span> : <span className="muted">Closed</span>}</td><td className={`num ${gainClass(p.realizedNok)}`}>{H(nok(p.realizedNok, { signed: true }))}</td></tr>
               ))}
               <tr className="total"><td colSpan={2}>Total realized</td><td className={`num ${gainClass(m.realizedNok)}`}>{H(nok(m.realizedNok, { signed: true }))}</td></tr>
             </tbody>
@@ -218,9 +218,13 @@ export default async function ReportPage({ params, searchParams }: { params: Pro
               ) : (
                 <tr key={r.t.id}>
                   <td>{fmtDate(r.t.executedAt)}</td>{scope === "family" && <td>{r.t.ownerName}</td>}<td>{r.t.accountName}</td><td><b>{r.t.ticker}</b></td>
-                  <td><span className={r.t.type === "BUY" ? "r-buy" : r.t.type === "SELL" ? "r-sell" : "muted"}>{r.t.type}</span></td>
+                  <td><span className={r.t.type === "BUY" ? "r-buy" : r.t.type === "SELL" || r.t.type === "BANKRUPTCY" || r.t.type === "CASH_IN_LIEU" ? "r-sell" : "muted"}>{r.t.type === "CASH_IN_LIEU" ? "FRACTION PAID" : r.t.type}</span></td>
                   {r.t.type === "SPLIT" ? (
                     <><td className="num">{splitLabel(r.t)}</td><td className="num">—</td><td className="num">—</td><td className="num">—</td></>
+                  ) : r.t.type === "CASH_IN_LIEU" ? (
+                    <><td className="num">{H(qty(r.t.quantity))} <span className="muted">fraction</span></td><td className="num">{Number(r.t.price) === 0 ? <span className="muted">cash not recorded</span> : money(r.t.price, r.t.currency)}</td><td className="num">—</td><td className="num">{r.t.fxSource === "base" ? "—" : r.t.fxRate}</td></>
+                  ) : r.t.type === "BANKRUPTCY" || r.t.type === "CONVERT_OUT" ? (
+                    <><td className="num">{H(qty(r.t.quantity))} <span className="muted">{r.t.type === "BANKRUPTCY" ? "written off" : "exchanged"}</span></td><td className="num">—</td><td className="num">—</td><td className="num">—</td></>
                   ) : (
                     <><td className="num">{H(qty(r.t.quantity))}</td><td className="num">{money(r.t.price, r.t.currency)}</td><td className="num">{H(money(r.t.feeAmount, r.t.feeCurrency))}</td><td className="num">{r.t.fxSource === "base" ? "—" : r.t.fxRate}{r.t.fxSource === "estimated" && <span className="muted"> est.</span>}</td></>
                   )}

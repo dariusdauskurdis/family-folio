@@ -73,14 +73,22 @@ exports or typed details), record them exactly as given — never guess a price,
 
 1. Append them to the owner's file in `data/seed/` (gitignored; format documented at the top of
    `scripts/seed-household.ts`: `{ owner, account, transactions[], corporateActions[] }`).
+   `corporateActions[]` holds stock splits and bankruptcies (`"type": "BANKRUPTCY"` writes off every
+   share still held in that account on `effectiveDate`). Record a bankruptcy only when the user says so.
    A missing field the user did not provide → ask; do not invent it.
 2. `npm run seed:household -- --dry-run data/seed/<file>.json` — validates against a copy, writes nothing.
 3. `npm run seed:household -- data/seed/<file>.json` — imports through the normal ledger validation
    (oversell checks, audit trail). Rows already present (same broker reference) are skipped.
 4. Report what was created/skipped and tell the user to refresh the page.
 
-Corrections or deletions of existing transactions are not supported by any script yet; if asked,
-explain that and ask before building one (that is a development request).
+Deleting a wrong transaction: only when the owner explicitly asks. Back up (`npm run backup`), then
+`npm run tx:delete -- --id=<id> --profile=<owner> --dry-run`, then without `--dry-run`. The remaining
+ledger must stay valid and the old row is kept in `transaction_audit`. If the row came from a seed
+file, remove or replace it there too, or the next `seed:household` run adds it back. Editing a
+transaction in place is not supported by any script; if asked, explain and ask before building one.
+
+Fractional shares paid out in cash after a reverse split: add `"cashInLieu": { "price": "0" }` to the
+SPLIT in the seed file (use the real cash per share if the owner gives it); it writes a CASH_IN_LIEU.
 
 ## 4. Data conventions
 

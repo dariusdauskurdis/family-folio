@@ -78,9 +78,12 @@ export const transactions = sqliteTable(
       .references(() => instruments.id),
     /**
      * BUY, SELL or SPLIT. A SPLIT reuses the trade columns: quantity = new shares, price = old shares,
-     * fee 0, FX 1 (see src/lib/finance/ledger.ts). Dividends, transfers and cash flows will get their own types.
+     * fee 0, FX 1. A BANKRUPTCY writes off every share held: quantity = shares, price 0,
+     * fee 0, FX 1. CONVERT_OUT / CONVERT_IN move a holding into another company's shares at the
+     * carried cost. CASH_IN_LIEU pays out the fractional share a reverse split left: quantity = the fraction,
+     * price = cash per share (0 if unknown). See src/lib/finance/ledger.ts. Dividends, transfers and cash flows will get their own types.
      */
-    type: text("type", { enum: ["BUY", "SELL", "SPLIT"] }).notNull(),
+    type: text("type", { enum: ["BUY", "SELL", "SPLIT", "BANKRUPTCY", "CONVERT_OUT", "CONVERT_IN", "CASH_IN_LIEU"] }).notNull(),
     executedAt: text("executed_at").notNull(),
     /** Global, monotonically increasing insertion order. Tie-breaker for identical execution times. */
     sequence: integer("sequence").notNull(),

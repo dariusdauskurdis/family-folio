@@ -266,6 +266,9 @@ rejected research imports, cross-origin rejection, PDF scope/links/filename, and
 - **Dividends, splits, transfers and cash deposits/withdrawals are not supported.** Totals are
   therefore not total return, and no time- or money-weighted return is shown. Split-adjusted price
   series are stored but not used for charts.
+- **Bankruptcies** are recorded as a `BANKRUPTCY` corporate action in the seed file: every share
+  still held is written off at 0 and the remaining cost becomes a realized loss. The company then
+  appears under the portfolio's **Bankrupt** filter instead of **Sold**.
 - **No tax calculation.** The average-cost method is for analytics, not Norwegian tax reporting.
 - Display currency is NOK only. Fees must be in the instrument currency or NOK.
 - Holdings dates use the UTC execution date; exchange calendars are not modelled beyond the
