@@ -3,7 +3,7 @@
  *
  * Conventions:
  * - A transaction belongs to the calendar year of its execution date (UTC), matching history.ts.
- * - Realized P/L of year Y = sum of realized gains of the SELLs (and BANKRUPTCY write-offs and CASH_IN_LIEU cash) executed in Y, using the same
+ * - Realized P/L of year Y = sum of realized gains of the SELLs (and BANKRUPTCY write-offs, CASH_IN_LIEU cash and CASH_DISTRIBUTION cash) executed in Y, using the same
  *   moving weighted-average cost ledger as the dashboard (not the Norwegian tax basis).
  * - Unrealized P/L at the end of a past year Y = market value of the holdings at 31 Dec Y minus
  *   their open cost basis at that date. Market value uses the last raw daily close and FX rate
@@ -39,6 +39,8 @@ export interface YearRow {
   realizedNok: string;
   /** Part of realizedNok from bankruptcy write-offs. */
   writeOffNok: string;
+  /** Part of realizedNok from cash distributions (CASH_DISTRIBUTION), e.g. before a merger. */
+  distributionNok: string;
   /**
    * Cost of fractional shares removed after reverse splits (CASH_IN_LIEU), as a negative number.
    * Not part of realizedNok: like DNB, the cost leaves without a realized loss (cash received is realized).
@@ -127,6 +129,7 @@ export function buildYearly(params: YearlyParams): YearRow[] {
     const perInstrument = new Map<string, Acc>();
     let realized = ZERO;
     let writeOff = ZERO;
+    let distribution = ZERO;
     let fraction = ZERO;
     let sells = 0;
     while (idx < txs.length && Number(txs[idx]!.executedAt.slice(0, 4)) <= year) {
@@ -139,12 +142,13 @@ export function buildYearly(params: YearlyParams): YearRow[] {
       };
       const after = applyTx(before, tx);
       positions.set(key, after);
-      if (tx.type === "SELL" || tx.type === "BANKRUPTCY" || tx.type === "CASH_IN_LIEU") {
+      if (tx.type === "SELL" || tx.type === "BANKRUPTCY" || tx.type === "CASH_IN_LIEU" || tx.type === "CASH_DISTRIBUTION") {
         // A bankruptcy or fractional payout realizes P/L, but is not counted as a sale.
         const gain = after.realizedNok.minus(before.realizedNok);
         const sale = tx.type === "SELL" ? 1 : 0;
         realized = realized.plus(gain);
         if (tx.type === "BANKRUPTCY") writeOff = writeOff.plus(gain);
+        if (tx.type === "CASH_DISTRIBUTION") distribution = distribution.plus(gain);
         if (tx.type === "CASH_IN_LIEU") fraction = fraction.minus(after.droppedCostNok.minus(before.droppedCostNok));
         sells += sale;
         const a = perInstrument.get(tx.instrumentId) ?? { realized: ZERO, sells: 0 };
@@ -205,6 +209,7 @@ export function buildYearly(params: YearlyParams): YearRow[] {
       asOf: end,
       realizedNok: realized.toFixed(),
       writeOffNok: writeOff.toFixed(),
+      distributionNok: distribution.toFixed(),
       fractionNok: fraction.toFixed(),
       sells,
       openCostNok: snap.cost.toFixed(),

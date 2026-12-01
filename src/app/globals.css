@@ -59,8 +59,19 @@
   .top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 22px; gap: 12px; flex-wrap: wrap; }
   .grid { display: grid; gap: 16px; }
   .metrics { grid-template-columns: repeat(4, 1fr); }
+  .top-left { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+  .account-select { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--color-muted); }
+  .account-select select { font-size: 13px; padding: 6px 10px; border-radius: 8px; }
+  .accounts { margin-top: 16px; }
+  table.data tr.total td { border-top: 1px solid var(--color-line); border-bottom: 0; }
+  table.data.compact td, table.data.compact th { padding: 9px 10px; font-size: 13px; }
+  .cash-summary { display: flex; flex-wrap: wrap; gap: 8px 22px; margin: 14px 0 0; font-size: 13px; }
+  .cash-summary div { display: flex; gap: 6px; }
+  .cash-summary dt { color: var(--color-muted); }
+  .cash-summary dd { margin: 0; font-weight: 600; }
+  .cash-title { font-size: 14px; margin: 20px 0 4px; }
   .card { background: white; border: 1px solid var(--color-line); border-radius: 14px; padding: 20px; min-width: 0; }
-  .metric strong { display: block; font-size: 27px; letter-spacing: -1px; margin: 8px 0; line-height: 1.25; }
+  .metric strong { display: block; font-size: 25px; letter-spacing: -1px; margin: 8px 0; line-height: 1.25; }
   .metric .sub { display: block; font-size: 12px; color: var(--color-muted); }
   .green { color: var(--color-gain); }
   .red { color: var(--color-loss); }
@@ -146,6 +157,7 @@
   .kv div { background: #f7f9fc; border-radius: 10px; padding: 10px 12px; }
   .kv small { display: block; font-size: 11px; }
   .kv b { display: block; margin-top: 3px; font-size: 15px; }
+  .kv-heading { margin: 14px 0 8px; font-size: 13px; font-weight: 600; color: var(--color-muted); }
 
   /* Dialogs */
   /* Tailwind preflight zeroes `margin`, which removes the native dialog centering — restore it. */

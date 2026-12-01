@@ -11,6 +11,10 @@
  *   interpolated. The sum of the instruments that *are* priced is returned separately as
  *   `partialNok` together with the `missing` tickers, so the UI can show it as an explicitly
  *   labelled partial series instead of presenting it as complete.
+ * - Exception for negligible holdings: if the holdings without a usable close are together worth at most
+ *   NEGLIGIBLE_SHARE of the day's value at their last known close (any age, e.g. a delisted share left at
+ *   0.0003 GBP), they are valued at that last known close, listed in `carried`, and the day counts as
+ *   complete. Otherwise one worthless leftover would blank the chart for months.
  * - Only `adjustment = none` closes are used because share counts are not split-adjusted.
  *   Splits are not supported yet; see README limitations.
  * - This is market value, not investment return: buys and sells change the value.
@@ -20,6 +24,8 @@ import { applySplit, compareTx, FRACTION_DP, type LedgerTx } from "./ledger";
 
 export const PRICE_CARRY_DAYS = 4;
 export const FX_CARRY_DAYS = 4;
+/** Largest share of a day's value that holdings valued at an old (carried) close may have: 0.5 %. */
+export const NEGLIGIBLE_SHARE = 0.005;
 
 export interface DatedValue {
   date: string;
@@ -33,6 +39,8 @@ export interface HistoryPoint {
   /** Value of priced holdings only, set only when some holdings are missing. */
   partialNok: number | null;
   missing: string[];
+  /** Negligible holdings valued at their last known (older) close on this day. */
+  carried: string[];
 }
 
 export interface HistoryResult {
@@ -75,6 +83,10 @@ export function buildHistory(params: {
   if (txs.length === 0) return { points: [], firstTransactionDate: null, observedDays: 0, gapDays: 0 };
   const first = txs[0]!.executedAt.slice(0, 10);
   const instrumentIds = new Set(txs.map((t) => t.instrumentId));
+  const rateAt = (instrumentId: string, date: string, maxAge: number): Dec | null => {
+    const currency = params.instrumentCurrency.get(instrumentId) ?? "???";
+    return currency === "NOK" ? dec(1) : lookupAsOf(params.fx.get(currency), date, maxAge);
+  };
 
   const dates = new Set<string>();
   for (const id of instrumentIds) {
@@ -93,28 +105,57 @@ export function buildHistory(params: {
       const q = dec(t.quantity);
       const prev = qty.get(t.instrumentId) ?? ZERO;
       // A cash-in-lieu quantity is the fraction rounded to FRACTION_DP places (1/60 has no exact form): round the rest too.
-      const next = t.type === "SPLIT" ? applySplit(prev, t) : t.type === "BUY" || t.type === "CONVERT_IN" ? prev.plus(q) : prev.minus(q);
+      const next = t.type === "SPLIT" ? applySplit(prev, t) : t.type === "CASH_DISTRIBUTION" ? prev : t.type === "BUY" || t.type === "CONVERT_IN" ? prev.plus(q) : prev.minus(q);
       qty.set(t.instrumentId, t.type === "CASH_IN_LIEU" ? next.toDecimalPlaces(FRACTION_DP) : next);
       txIdx++;
     }
     let total = ZERO;
     let known = 0;
-    const missing: string[] = [];
+    const unpriced: { id: string; q: Dec }[] = [];
     for (const [instrumentId, q] of qty) {
       if (q.isZero()) continue;
       const close = lookupAsOf(params.closes.get(instrumentId), date, PRICE_CARRY_DAYS);
-      const currency = params.instrumentCurrency.get(instrumentId) ?? "???";
-      const rate = currency === "NOK" ? dec(1) : lookupAsOf(params.fx.get(currency), date, FX_CARRY_DAYS);
+      const rate = rateAt(instrumentId, date, FX_CARRY_DAYS);
       if (!close || !rate) {
-        missing.push(params.instrumentTicker.get(instrumentId) ?? instrumentId);
+        unpriced.push({ id: instrumentId, q });
         continue;
       }
       total = total.plus(q.times(close).times(rate));
       known++;
     }
+    const tickerOf = (id: string) => params.instrumentTicker.get(id) ?? id;
+    let missing = unpriced.map((u) => tickerOf(u.id));
+    let carried: string[] = [];
+    if (unpriced.length && known) {
+      // Value the unpriced holdings at their last known close; keep them only if negligible.
+      let old = ZERO;
+      let all = true;
+      for (const u of unpriced) {
+        const close = lookupAsOf(params.closes.get(u.id), date, Infinity);
+        const rate = rateAt(u.id, date, Infinity);
+        if (!close || !rate) { all = false; break; }
+        old = old.plus(u.q.times(close).times(rate));
+      }
+      if (all && old.lessThanOrEqualTo(total.plus(old).times(NEGLIGIBLE_SHARE))) {
+        total = total.plus(old);
+        carried = missing;
+        missing = [];
+      }
+    }
     if (missing.length) gaps++;
     const v = total.toDecimalPlaces(2).toNumber();
-    points.push({ date, valueNok: missing.length ? null : v, partialNok: missing.length && known ? v : null, missing });
+    points.push({ date, valueNok: missing.length ? null : v, partialNok: missing.length && known ? v : null, missing, carried });
   }
   return { points, firstTransactionDate: first, observedDays: points.length, gapDays: gaps };
+}
+
+/**
+ * The points the portfolio-value chart shows, on screen and in the PDF alike: days on which every holding
+ * is valued (negligible ones at their last known close), within the last `days` days (Infinity = all).
+ * `carried` lists the negligible holdings valued at an older close on any shown day.
+ */
+export function chartSeries(points: readonly HistoryPoint[], today: string, days: number): { points: HistoryPoint[]; carried: string[] } {
+  const from = Number.isFinite(days) ? new Date(Date.parse(`${today}T00:00:00Z`) - days * 86_400_000).toISOString().slice(0, 10) : "";
+  const shown = points.filter((p) => p.date >= from && p.valueNok !== null);
+  return { points: shown, carried: [...new Set(shown.flatMap((p) => p.carried))].sort() };
 }

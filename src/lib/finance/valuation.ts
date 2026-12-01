@@ -4,7 +4,7 @@
  * Family aggregates already-calculated account positions (costs are never pooled before
  * sales are processed). Valuation never treats missing quotes or FX as zero.
  */
-import { type Dec, ZERO, dec } from "./decimal";
+import { D, type Dec, ZERO, dec } from "./decimal";
 import { averageCostNative, type PositionState } from "./ledger";
 
 export const QUOTE_STALE_DAYS = 5;
@@ -101,6 +101,14 @@ export interface ScopePosition {
   costNok: string;
   avgCostNative: string | null;
   realizedNok: string;
+  /** Lifetime NOK paid for purchases incl. fees (carried-over cost from a share exchange excluded). */
+  investedNok: string;
+  /** Lifetime NOK received from sales and fractional-share payouts, after fees. */
+  proceedsNok: string;
+  /** investedNok − proceedsNok ("net in shares"). Not deposits: realized profit lowers it. Negative when sales exceeded purchases. */
+  netInvestedNok: string;
+  /** Realized + unrealized. Null when an active position cannot be valued. */
+  totalReturnNok: string | null;
   txCount: number;
   accounts: AccountSlice[];
   quote: (QuoteInput & { status: QuoteStatus }) | { status: "missing" | "invalid" };
@@ -118,6 +126,11 @@ export interface ScopeMetrics {
   unrealizedNok: string;
   unrealizedPct: string | null;
   realizedNok: string;
+  investedNok: string;
+  proceedsNok: string;
+  netInvestedNok: string;
+  /** Realized + unrealized of priced holdings (partial when unpricedTickers is non-empty). */
+  totalReturnNok: string;
   activeCount: number;
   pricedCount: number;
   unpricedTickers: string[];
@@ -132,12 +145,17 @@ export interface AllocationSlice {
   name: string;
   color: string;
   valueNok: string;
+  /** Share of the known securities value. */
   pct: string;
+  /** Share of securities + cash; null when cash is not known for every selected account. */
+  pctWithCash: string | null;
 }
 
 export interface Allocation {
   slices: AllocationSlice[];
   totalKnownNok: string;
+  /** Cash (settled + pending) as its own slice of securities + cash; null when cash is unknown. */
+  cash: { valueNok: string; pct: string } | null;
   complete: boolean;
   missingTickers: string[];
 }
@@ -176,12 +194,14 @@ export function aggregateScope(input: AggregateInput): ScopePosition[] {
   for (const [instrumentId, list] of byInstrument) {
     const instrument = input.instruments.get(instrumentId);
     if (!instrument) continue;
-    let quantity = ZERO, costNative = ZERO, costNok = ZERO, realized = ZERO, txCount = 0;
+    let quantity = ZERO, costNative = ZERO, costNok = ZERO, realized = ZERO, invested = ZERO, proceeds = ZERO, txCount = 0;
     for (const p of list) {
       quantity = quantity.plus(p.quantity);
       costNative = costNative.plus(p.costNative);
       costNok = costNok.plus(p.costNok);
       realized = realized.plus(p.realizedNok);
+      invested = invested.plus(p.investedNok);
+      proceeds = proceeds.plus(p.proceedsNok);
       txCount += p.txCount;
     }
     const active = list.some((p) => p.quantity.greaterThan(0));
@@ -213,6 +233,10 @@ export function aggregateScope(input: AggregateInput): ScopePosition[] {
       costNok: costNok.toFixed(),
       avgCostNative: avg ? avg.toFixed() : null,
       realizedNok: realized.toFixed(),
+      investedNok: invested.toFixed(),
+      proceedsNok: proceeds.toFixed(),
+      netInvestedNok: invested.minus(proceeds).toFixed(),
+      totalReturnNok: !active ? realized.toFixed() : unrealized ? realized.plus(unrealized).toFixed() : null,
       txCount,
       accounts: list.map((p) => {
         const acc = input.accounts.get(p.accountId);
@@ -248,13 +272,15 @@ export function aggregateScope(input: AggregateInput): ScopePosition[] {
 }
 
 export function computeMetrics(positions: readonly ScopePosition[]): ScopeMetrics {
-  let value = ZERO, openCost = ZERO, pricedCost = ZERO, unrealized = ZERO, realized = ZERO;
+  let value = ZERO, openCost = ZERO, pricedCost = ZERO, unrealized = ZERO, realized = ZERO, invested = ZERO, proceeds = ZERO;
   let pricedCount = 0;
   const unpriced: string[] = [];
   const stale: string[] = [];
   const quoteTimes: string[] = [];
   for (const p of positions) {
     realized = realized.plus(dec(p.realizedNok));
+    invested = invested.plus(dec(p.investedNok));
+    proceeds = proceeds.plus(dec(p.proceedsNok));
     if (!p.active) continue;
     openCost = openCost.plus(dec(p.costNok));
     if (p.valueNok !== null && p.unrealizedNok !== null) {
@@ -276,6 +302,10 @@ export function computeMetrics(positions: readonly ScopePosition[]): ScopeMetric
     unrealizedNok: unrealized.toFixed(),
     unrealizedPct: pricedCost.greaterThan(0) ? unrealized.dividedBy(pricedCost).times(100).toFixed() : null,
     realizedNok: realized.toFixed(),
+    investedNok: invested.toFixed(),
+    proceedsNok: proceeds.toFixed(),
+    netInvestedNok: invested.minus(proceeds).toFixed(),
+    totalReturnNok: realized.plus(unrealized).toFixed(),
     activeCount: positions.filter((p) => p.active).length,
     pricedCount,
     unpricedTickers: unpriced,
@@ -285,11 +315,20 @@ export function computeMetrics(positions: readonly ScopePosition[]): ScopeMetric
   };
 }
 
-export function computeAllocation(positions: readonly ScopePosition[]): Allocation {
+/**
+ * Allocation by company. Two denominators: known securities value (`pct`) and, when `cashNok` is known
+ * for every selected account, securities + cash (`pctWithCash`, plus a cash slice). Unknown cash is never
+ * treated as zero: then the with-cash figures are null.
+ */
+export function computeAllocation(positions: readonly ScopePosition[], cashNok: string | null = null): Allocation {
   const active = positions.filter((p) => p.active);
   const priced = active.filter((p) => p.valueNok !== null && dec(p.valueNok).greaterThan(0));
   const total = priced.reduce((acc, p) => acc.plus(dec(p.valueNok!)), ZERO);
+  const cash = cashNok !== null ? D.max(dec(cashNok), ZERO) : null;
+  const withCash = cash !== null ? total.plus(cash) : null;
+  const share = (v: Dec) => (withCash && withCash.greaterThan(0) ? v.dividedBy(withCash).times(100).toFixed() : null);
   return {
+    cash: cash !== null && withCash!.greaterThan(0) ? { valueNok: cash.toFixed(), pct: share(cash)! } : null,
     slices: total.greaterThan(0)
       ? priced.map((p) => ({
           instrumentId: p.instrument.id,
@@ -298,6 +337,7 @@ export function computeAllocation(positions: readonly ScopePosition[]): Allocati
           color: p.color,
           valueNok: p.valueNok!,
           pct: dec(p.valueNok!).dividedBy(total).times(100).toFixed(),
+          pctWithCash: share(dec(p.valueNok!)),
         }))
       : [],
     totalKnownNok: total.toFixed(),

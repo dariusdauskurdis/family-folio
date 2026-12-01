@@ -81,9 +81,10 @@ export const transactions = sqliteTable(
      * fee 0, FX 1. A BANKRUPTCY writes off every share held: quantity = shares, price 0,
      * fee 0, FX 1. CONVERT_OUT / CONVERT_IN move a holding into another company's shares at the
      * carried cost. CASH_IN_LIEU pays out the fractional share a reverse split left: quantity = the fraction,
-     * price = cash per share (0 if unknown). See src/lib/finance/ledger.ts. Dividends, transfers and cash flows will get their own types.
+     * price = cash per share (0 if unknown). CASH_DISTRIBUTION is cash paid per share held (e.g. a special distribution before a
+     * merger): quantity = shares held, price = gross cash per share, fee = tax withheld. See src/lib/finance/ledger.ts. Dividends, transfers and cash flows will get their own types.
      */
-    type: text("type", { enum: ["BUY", "SELL", "SPLIT", "BANKRUPTCY", "CONVERT_OUT", "CONVERT_IN", "CASH_IN_LIEU"] }).notNull(),
+    type: text("type", { enum: ["BUY", "SELL", "SPLIT", "BANKRUPTCY", "CONVERT_OUT", "CONVERT_IN", "CASH_IN_LIEU", "CASH_DISTRIBUTION"] }).notNull(),
     executedAt: text("executed_at").notNull(),
     /** Global, monotonically increasing insertion order. Tie-breaker for identical execution times. */
     sequence: integer("sequence").notNull(),
@@ -95,6 +96,18 @@ export const transactions = sqliteTable(
     /** NOK per one unit of `currency` at execution. */
     fxRate: text("fx_rate").notNull(),
     fxSource: text("fx_source", { enum: ["broker", "estimated", "base"] }).notNull(),
+    /**
+     * BUY/SELL only: the exact NOK amount the broker settled ("Oppgjørsbeløp" on the contract note),
+     * positive. When set, the ledger uses it instead of quantity × price × FX ± fee, so cost and
+     * proceeds match the broker to the øre (it includes charges such as the US SEC fee and the
+     * broker's rounding). Null when unknown.
+     */
+    settlementNok: text("settlement_nok"),
+    /**
+     * Date (YYYY-MM-DD) the trade's cash moves on the account ("Rentedato" / value date on the broker's
+     * statement). Null when unknown: the cash ledger then estimates it from the market's settlement cycle.
+     */
+    settlementDate: text("settlement_date"),
     brokerReference: text("broker_reference"),
     notes: text("notes"),
     createdAt: text("created_at").notNull().default(now),
@@ -104,6 +117,39 @@ export const transactions = sqliteTable(
     uniqueIndex("transactions_sequence_uq").on(t.sequence),
     index("transactions_account_instrument_idx").on(t.accountId, t.instrumentId),
   ],
+);
+
+/**
+ * Cash movements on an account that are not part of a trade: opening balance, deposits, withdrawals,
+ * transfers between own accounts, dividends, interest, fees, tax payments and corrections. Cash from
+ * trades (buy, sell, cash distribution, fractional payout) is derived from `transactions` and never
+ * stored here, so it cannot be counted twice. See src/lib/finance/cash.ts.
+ *
+ * - amount: signed NOK decimal string as on the statement (+ in, − out).
+ * - bookedDate: the statement's date ("Dato"); valueDate: when the money counts ("Rentedato").
+ * - transferId links the two legs of a transfer between own accounts (created and removed together).
+ */
+export const cashTransactions = sqliteTable(
+  "cash_transactions",
+  {
+    id: text("id").primaryKey(),
+    accountId: text("account_id")
+      .notNull()
+      .references(() => accounts.id),
+    type: text("type", {
+      enum: ["OPENING_BALANCE", "DEPOSIT", "WITHDRAWAL", "TRANSFER_IN", "TRANSFER_OUT", "DIVIDEND", "INTEREST", "FEE", "TAX", "ADJUSTMENT", "OTHER"],
+    }).notNull(),
+    bookedDate: text("booked_date").notNull(),
+    valueDate: text("value_date").notNull(),
+    amount: text("amount").notNull(),
+    currency: text("currency").notNull().default("NOK"),
+    transferId: text("transfer_id"),
+    reference: text("reference"),
+    source: text("source"),
+    notes: text("notes"),
+    createdAt: text("created_at").notNull().default(now),
+  },
+  (t) => [index("cash_transactions_account_idx").on(t.accountId, t.valueDate), index("cash_transactions_transfer_idx").on(t.transferId)],
 );
 
 export const transactionAudit = sqliteTable("transaction_audit", {

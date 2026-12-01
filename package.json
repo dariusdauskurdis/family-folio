@@ -28,6 +28,7 @@
     "demo:seed": "tsx scripts/demo-seed.ts",
     "seed:household": "tsx scripts/seed-household.ts",
     "tx:delete": "tsx scripts/delete-transaction.ts",
+    "account:rename": "tsx scripts/rename-account.ts",
     "dev:demo": "FAMILYFOLIO_DB_PATH=data/demo.sqlite next dev -H 127.0.0.1 -p ${PORT:-3871}",
     "research:schema": "tsx scripts/research-schema.ts"
   },

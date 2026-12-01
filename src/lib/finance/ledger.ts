@@ -39,12 +39,49 @@
  *       position WITHOUT being realized (tracked in droppedCostNok); only the cash received is
  *       realized: realized += fraction × price × fx.
  *
+ * CASH_DISTRIBUTION: cash paid per share held without giving up shares, e.g. a special distribution to
+ *       holders before a merger. quantity = every share held, or only the whole shares when the broker pays
+ *       on whole shares (e.g. 2 of 2.625 held), price = gross cash per share (instrument
+ *       currency), fee = tax withheld (instrument currency or NOK), fx = NOK per unit. Shares and cost are
+ *       unchanged; realized += (quantity × price − fee) × fx, or settlementNok when given. Brokers (DNB)
+ *       report it as realized on the paying company. Ordinary dividends are not recorded this way.
+ *
+ * SETTLEMENT: when a BUY, SELL or CASH_DISTRIBUTION carries settlementNok (the contract note's "Oppgjørsbeløp"), that
+ *       exact NOK amount replaces (q × price ± fee) × fx: nokCost += settlementNok on a buy,
+ *       proceedsNok = settlementNok on a sell. It includes what the fee fields do not, such as the
+ *       US SEC fee and the broker's rounding to øre. It must lie within SETTLEMENT_TOLERANCE of the
+ *       computed amount, which catches typos. The native ledger is unchanged.
+ *
+ * CASH: tradeCashNok() gives the signed NOK each transaction moves on the account (− buy, + sell,
+ *       + distribution, + fractional payout, 0 otherwise), from the same amounts the ledger books.
+ *       The cash ledger (cash.ts) places it on the settlement date.
+ *
  * Fees may be in the instrument currency or in NOK. A NOK fee on a foreign-currency trade is
  * converted to native using the execution FX (fee / fx) for the native ledger only.
  */
 import { D, type Dec, ZERO, dec } from "./decimal";
 
-export type TxType = "BUY" | "SELL" | "SPLIT" | "BANKRUPTCY" | "CONVERT_OUT" | "CONVERT_IN" | "CASH_IN_LIEU";
+export type TxType = "BUY" | "SELL" | "SPLIT" | "BANKRUPTCY" | "CONVERT_OUT" | "CONVERT_IN" | "CASH_IN_LIEU" | "CASH_DISTRIBUTION";
+
+/** Largest allowed gap between a settlement amount and the computed amount: 1 %, at least 20 NOK. */
+export const SETTLEMENT_TOLERANCE = { pct: "0.01", minNok: "20" } as const;
+
+/** The broker's settlement amount when given, after checking it against the computed amount. */
+function settled(tx: LedgerTx, computed: Dec): Dec {
+  if (tx.settlementNok == null || tx.settlementNok === "") return computed;
+  if (tx.type !== "BUY" && tx.type !== "SELL" && tx.type !== "CASH_DISTRIBUTION") throw new LedgerError("Only a buy, a sell or a cash distribution can have a settlement amount.", "INVALID_VALUE", tx.id);
+  const s = dec(tx.settlementNok);
+  if (!s.greaterThan(0)) throw new LedgerError("A settlement amount must be greater than zero.", "INVALID_VALUE", tx.id);
+  const allowed = D.max(computed.abs().times(SETTLEMENT_TOLERANCE.pct), dec(SETTLEMENT_TOLERANCE.minNok));
+  if (s.minus(computed).abs().greaterThan(allowed)) {
+    throw new LedgerError(
+      `The ${tx.type.toLowerCase()} on ${tx.executedAt.slice(0, 10)} settles ${s.toFixed(2)} NOK, but quantity × price × FX ${tx.type === "BUY" ? "+" : "−"} fee gives ${computed.toFixed(2)} NOK. Check the contract note.`,
+      "INVALID_VALUE",
+      tx.id,
+    );
+  }
+  return s;
+}
 
 /** Decimal places to which a CASH_IN_LIEU quantity must match the fractional part of the holding. */
 export const FRACTION_DP = 20;
@@ -78,6 +115,10 @@ export interface LedgerTx {
   feeAmount: string;
   feeCurrency: string;
   fxRate: string;
+  /** BUY/SELL: exact NOK settled by the broker (positive); overrides the computed amount when set. */
+  settlementNok?: string | null;
+  /** YYYY-MM-DD the cash moves (value date); null/undefined = estimate from the settlement cycle. */
+  settlementDate?: string | null;
 }
 
 export interface PositionState {
@@ -211,6 +252,26 @@ export function applyTx(pos: PositionState, tx: LedgerTx): PositionState {
       bankruptAt: tx.executedAt,
     };
   }
+  if (tx.type === "CASH_DISTRIBUTION") {
+    if (!price.greaterThan(0) || !fx.greaterThan(0)) throw new LedgerError("A cash distribution has a price above 0 and a positive FX rate.", "INVALID_VALUE", tx.id);
+    if (!pos.quantity.greaterThan(0) || !(q.equals(pos.quantity) || (q.greaterThan(0) && q.equals(pos.quantity.floor())))) {
+      throw new LedgerError(
+        `A cash distribution on ${tx.executedAt.slice(0, 10)} is paid on all ${pos.quantity.toFixed()} shares held${pos.quantity.floor().equals(pos.quantity) ? "" : ` (or the ${pos.quantity.floor().toFixed()} whole shares)`}, not ${q.toFixed()}.`,
+        "INVALID_VALUE",
+        tx.id,
+      );
+    }
+    const { feeNok } = feeParts(tx, fx);
+    const net = settled(tx, q.times(price).times(fx).minus(feeNok));
+    return {
+      ...pos,
+      realizedNok: pos.realizedNok.plus(net),
+      proceedsNok: pos.proceedsNok.plus(net),
+      txCount: pos.txCount + 1,
+      firstExecutedAt: pos.firstExecutedAt ?? tx.executedAt,
+      lastExecutedAt: tx.executedAt,
+    };
+  }
   if (tx.type === "CASH_IN_LIEU") {
     if (price.isNegative() || !fx.greaterThan(0) || !dec(tx.feeAmount).isZero() || (price.isZero() && !fx.equals(1))) {
       throw new LedgerError("A fractional-share cash payout has price ≥ 0, no fee, and FX rate 1 when the price is 0.", "INVALID_VALUE", tx.id);
@@ -263,7 +324,8 @@ export function applyTx(pos: PositionState, tx: LedgerTx): PositionState {
   };
   if (tx.type === "BUY" || tx.type === "CONVERT_IN") {
     if (tx.type === "CONVERT_IN" && !dec(tx.feeAmount).isZero()) throw new LedgerError("A conversion cannot have a fee.", "INVALID_VALUE", tx.id);
-    const nok = gross.times(fx).plus(feeNok);
+    const computed = gross.times(fx).plus(feeNok);
+    const nok = tx.type === "BUY" ? settled(tx, computed) : computed;
     next.quantity = pos.quantity.plus(q);
     next.costNative = pos.costNative.plus(gross).plus(feeNative);
     next.costNok = pos.costNok.plus(nok);
@@ -281,7 +343,7 @@ export function applyTx(pos: PositionState, tx: LedgerTx): PositionState {
   const remaining = pos.quantity.minus(q);
   const removedNok = pos.costNok.times(q).dividedBy(pos.quantity);
   const removedNative = pos.costNative.times(q).dividedBy(pos.quantity);
-  const proceedsNok = gross.times(fx).minus(feeNok);
+  const proceedsNok = settled(tx, gross.times(fx).minus(feeNok));
   next.quantity = remaining;
   if (remaining.isZero()) {
     next.costNok = ZERO;
@@ -293,6 +355,28 @@ export function applyTx(pos: PositionState, tx: LedgerTx): PositionState {
   next.realizedNok = pos.realizedNok.plus(proceedsNok.minus(removedNok));
   next.proceedsNok = pos.proceedsNok.plus(proceedsNok);
   return next;
+}
+
+/**
+ * Signed NOK the transaction moves on the cash account: − for a buy, + for a sell, a cash distribution
+ * (net of tax withheld) or a fractional-share payout; 0 for splits, conversions and write-offs.
+ * Uses the broker's settlement amount when given, exactly as the position ledger does.
+ */
+export function tradeCashNok(tx: LedgerTx): Dec {
+  const q = dec(tx.quantity);
+  const fx = dec(tx.fxRate);
+  switch (tx.type) {
+    case "BUY":
+      return settled(tx, q.times(dec(tx.price)).times(fx).plus(feeParts(tx, fx).feeNok)).negated();
+    case "SELL":
+      return settled(tx, q.times(dec(tx.price)).times(fx).minus(feeParts(tx, fx).feeNok));
+    case "CASH_DISTRIBUTION":
+      return settled(tx, q.times(dec(tx.price)).times(fx).minus(feeParts(tx, fx).feeNok));
+    case "CASH_IN_LIEU":
+      return q.times(dec(tx.price)).times(fx);
+    default:
+      return ZERO;
+  }
 }
 
 /**

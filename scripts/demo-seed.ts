@@ -11,6 +11,7 @@ import { openDatabase, resolveDbPath } from "../src/lib/db/client";
 import { importBundle } from "../src/lib/research/importer";
 import { currentFingerprints } from "../src/lib/services/dashboard-data";
 import { createTransaction } from "../src/lib/services/transactions";
+import { createCashTransaction, createTransfer } from "../src/lib/services/cash";
 import { accounts, instruments } from "../src/lib/db/schema";
 import { and, eq } from "drizzle-orm";
 import { DEMO_DAYS, DEMO_INSTRUMENTS, DEMO_TRANSACTIONS, type DemoTicker, demoFx, demoPrice, PRICED } from "../fixtures/demo";
@@ -69,6 +70,18 @@ for (const t of DEMO_TRANSACTIONS) {
     brokerReference: `DEMO-${t.owner}-${t.ticker}-${idx}`,
     notes: "Fictional demo transaction",
   });
+}
+
+// Fictional cash for Darius: opening balances before the first trade, a deposit and a transfer between his
+// accounts. Rona's account deliberately has no opening balance, so the UI shows her cash as unknown.
+{
+  const acc = (name: string) => db.select().from(accounts).where(and(eq(accounts.profileId, "darius"), eq(accounts.name, name))).get()!.id;
+  const ordinary = acc("Demo ordinary"), ask = acc("Demo ASK");
+  const before = dateOf(-1);
+  createCashTransaction(db, { profileId: "darius", accountId: ordinary, type: "OPENING_BALANCE", bookedDate: before, amount: "250000", notes: "Fictional demo opening balance" });
+  createCashTransaction(db, { profileId: "darius", accountId: ask, type: "OPENING_BALANCE", bookedDate: before, amount: "300000", notes: "Fictional demo opening balance" });
+  createCashTransaction(db, { profileId: "darius", accountId: ordinary, type: "DEPOSIT", bookedDate: dateOf(DEMO_DAYS - 40), amount: "10000", notes: "Fictional demo deposit" });
+  createTransfer(db, { profileId: "darius", fromAccountId: ordinary, toAccountId: ask, bookedDate: dateOf(DEMO_DAYS - 20), amount: "5000", notes: "Fictional demo transfer" });
 }
 
 const fp = currentFingerprints(db);

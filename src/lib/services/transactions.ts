@@ -37,6 +37,8 @@ export function toLedgerTx(r: TxRow): LedgerTx {
     feeAmount: r.feeAmount,
     feeCurrency: r.feeCurrency,
     fxRate: r.fxRate,
+    settlementNok: r.settlementNok,
+    settlementDate: r.settlementDate,
   };
 }
 
@@ -135,6 +137,8 @@ function normalize(v: TransactionInput) {
     feeCurrency: v.feeCurrency,
     fxRate: decStr(dec(v.fxRate)),
     fxSource: v.fxSource,
+    settlementNok: v.settlementNok != null ? decStr(dec(v.settlementNok)) : null,
+    settlementDate: v.settlementDate ?? null,
     brokerReference: v.brokerReference,
     notes: v.notes,
   };
@@ -214,4 +218,57 @@ export function deleteTransaction(db: Db, id: string, profileId: ProfileId): voi
 
 export function auditFor(db: Db, transactionId: string) {
   return db.select().from(transactionAudit).where(eq(transactionAudit.transactionId, transactionId)).orderBy(transactionAudit.id).all();
+}
+
+/** Money fields of a stored transaction that may be corrected in place (from a contract note or the broker's records). */
+export type TransactionPatch = Partial<{ price: string; feeAmount: string; fxRate: string; settlementNok: string | null; settlementDate: string | null }>;
+
+/**
+ * Corrects money fields of an existing transaction, e.g. a price the broker's website rounded, a settlement
+ * amount back-filled from the contract note, or the carried cost of a CONVERT_IN after the old company's
+ * cost changed. The account's ledger must stay valid; the previous row is kept in transaction_audit.
+ * Returns the changed field names (empty when nothing differed).
+ */
+export function patchTransaction(db: Db, id: string, patch: TransactionPatch): string[] {
+  return db.transaction((tx) => {
+    const d = tx as unknown as Db;
+    const prev = d.select().from(transactions).where(eq(transactions.id, id)).get();
+    if (!prev) throw new MutationError(["Transaction not found."], 404, "NOT_FOUND");
+    const next: TxRow = { ...prev };
+    const changed: string[] = [];
+    for (const key of ["price", "feeAmount", "fxRate"] as const) {
+      const v = patch[key];
+      if (v === undefined) continue;
+      const norm = decStr(dec(v));
+      if (dec(norm).isNegative() || (key !== "feeAmount" && !dec(norm).greaterThan(0) && !(key === "price" && dec(prev.price).isZero()))) {
+        throw new MutationError([`${key} must be ${key === "feeAmount" ? "zero or more" : "greater than zero"}.`]);
+      }
+      if (!dec(norm).equals(dec(prev[key]))) {
+        next[key] = norm;
+        changed.push(key);
+      }
+    }
+    if (patch.settlementNok !== undefined) {
+      const norm = patch.settlementNok === null ? null : decStr(dec(patch.settlementNok));
+      if (norm !== null && prev.type !== "BUY" && prev.type !== "SELL" && prev.type !== "CASH_DISTRIBUTION") throw new MutationError(["Only a buy, a sell or a cash distribution has a settlement amount."]);
+      if (norm !== null && !dec(norm).greaterThan(0)) throw new MutationError(["A settlement amount must be greater than zero."]);
+      if (norm === null ? prev.settlementNok !== null : prev.settlementNok === null || !dec(prev.settlementNok).equals(dec(norm))) {
+        next.settlementNok = norm;
+        changed.push("settlementNok");
+      }
+    }
+    if (patch.settlementDate !== undefined && patch.settlementDate !== prev.settlementDate) {
+      const d = patch.settlementDate;
+      if (d !== null && (prev.type !== "BUY" && prev.type !== "SELL")) throw new MutationError(["Only a buy or a sell has a settlement date."]);
+      if (d !== null && (!/^\d{4}-\d{2}-\d{2}$/.test(d) || d < prev.executedAt.slice(0, 10))) throw new MutationError([`Settlement date ${d} must be YYYY-MM-DD and not before the trade.`]);
+      next.settlementDate = d;
+      changed.push("settlementDate");
+    }
+    if (!changed.length) return changed;
+    next.updatedAt = nowIso();
+    assertLedger(ledgerFor(d, prev.accountId, prev.instrumentId).map((r) => (r.id === id ? next : r)).map(toLedgerTx));
+    d.update(transactions).set({ price: next.price, feeAmount: next.feeAmount, fxRate: next.fxRate, settlementNok: next.settlementNok, settlementDate: next.settlementDate, updatedAt: next.updatedAt }).where(eq(transactions.id, id)).run();
+    d.insert(transactionAudit).values({ transactionId: id, operation: "UPDATE", previousValues: JSON.stringify(prev), newValues: JSON.stringify(next), createdAt: next.updatedAt }).run();
+    return changed;
+  });
 }

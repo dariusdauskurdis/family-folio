@@ -51,3 +51,36 @@ describe("portfolio history", () => {
     expect(lookupAsOf(s, "2025-12-31", 4)).toBeNull();
   });
 });
+
+describe("negligible holdings without a current close", () => {
+  it("values them at their last known close when worth ≤ 0.5 % of the day, and keeps the day complete", () => {
+    const txs = [
+      { id: "a", accountId: "acc", instrumentId: "big", type: "BUY" as const, executedAt: "2026-01-02T12:00:00Z", sequence: 1, quantity: "10", price: "100", currency: "NOK", feeAmount: "0", feeCurrency: "NOK", fxRate: "1" },
+      { id: "b", accountId: "acc", instrumentId: "dust", type: "BUY" as const, executedAt: "2026-01-02T12:00:00Z", sequence: 2, quantity: "1000", price: "0.001", currency: "NOK", feeAmount: "0", feeCurrency: "NOK", fxRate: "1" },
+    ];
+    const closes = new Map([
+      ["big", [{ date: "2026-01-05", value: "100" }, { date: "2026-03-02", value: "110" }]],
+      ["dust", [{ date: "2026-01-05", value: "0.001" }]],
+    ]);
+    const h = buildHistory({ txs, instrumentCurrency: new Map([["big", "NOK"], ["dust", "NOK"]]), instrumentTicker: new Map([["big", "BIG"], ["dust", "DUST"]]), closes, fx: new Map(), today: "2026-03-31" });
+    const march = h.points.find((p) => p.date === "2026-03-02")!;
+    expect(march.valueNok).toBe(1101);
+    expect(march.carried).toEqual(["DUST"]);
+    expect(march.missing).toEqual([]);
+  });
+
+  it("keeps the day a gap when the unpriced holding is not negligible", () => {
+    const txs = [
+      { id: "a", accountId: "acc", instrumentId: "big", type: "BUY" as const, executedAt: "2026-01-02T12:00:00Z", sequence: 1, quantity: "10", price: "100", currency: "NOK", feeAmount: "0", feeCurrency: "NOK", fxRate: "1" },
+      { id: "b", accountId: "acc", instrumentId: "mid", type: "BUY" as const, executedAt: "2026-01-02T12:00:00Z", sequence: 2, quantity: "10", price: "50", currency: "NOK", feeAmount: "0", feeCurrency: "NOK", fxRate: "1" },
+    ];
+    const closes = new Map([
+      ["big", [{ date: "2026-01-05", value: "100" }, { date: "2026-03-02", value: "110" }]],
+      ["mid", [{ date: "2026-01-05", value: "50" }]],
+    ]);
+    const h = buildHistory({ txs, instrumentCurrency: new Map([["big", "NOK"], ["mid", "NOK"]]), instrumentTicker: new Map([["big", "BIG"], ["mid", "MID"]]), closes, fx: new Map(), today: "2026-03-31" });
+    const march = h.points.find((p) => p.date === "2026-03-02")!;
+    expect(march.valueNok).toBeNull();
+    expect(march.missing).toEqual(["MID"]);
+  });
+});

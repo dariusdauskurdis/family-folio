@@ -179,7 +179,28 @@ arithmetic (decimal.js; amounts stored as decimal text). Rounding happens only f
 - **Value** = shares × latest valid quote × latest NOK rate. **Unrealized** = value − open NOK cost;
   % = unrealized / open cost of priced holdings.
 - **Family** sums already-calculated account positions; costs are never pooled before sales.
-- **Allocation** = value / total *known* active value; incomplete coverage is labelled.
+- **Allocation** = value / total *known* active value; incomplete coverage is labelled. *Incl. cash*
+  mode divides by securities + cash and adds a Cash row — only when every selected account's cash is known.
+
+**Cash and total value** (`src/lib/finance/cash.ts`):
+
+- Each account's cash starts from a verified **opening balance** (settled balance at the end of its
+  date). Without one, the account's cash is *unknown* — shown as "not tracked", never as zero.
+- Non-trade movements (deposits, withdrawals, transfers between own accounts, dividends, interest,
+  fees, tax payments, corrections, unclassified) are stored in `cash_transactions` with the
+  statement's signed amount, booking date and value date ("Rentedato").
+- Trade cash is **derived** from the trades (the broker's settlement amount when stored), placed on the
+  trade's settlement date — stored from the contract note, or estimated T+1 (US, from 2024-05-28) /
+  T+2 (other markets), weekdays only, and marked *est.* Trades that settled before the opening
+  balance are already inside it and never touch cash again.
+- **Settled cash** = movements with value date ≤ today; **pending** = booked but not yet settled.
+  **Total value** = securities + settled cash + pending.
+- A **transfer** between own accounts is two linked rows (same `transfer_id`); inside a selection
+  containing both accounts it cancels out, so wealth and P/L are unchanged.
+- **Combined P/L** = realized + unrealized on shares (incl. cash distributions). Dividends and
+  interest are listed separately under *Accounts & cash*; this is not a time-weighted return.
+- The **account selector** limits holdings, metrics, allocation, chart, yearly returns, cash and the
+  PDF to one account.
 
 Worked example (also a unit test): buy 10 @ USD 100, fee USD 5, FX 10 → cost NOK 10,050. Sell 4 @
 USD 120, fee USD 2, FX 11 → proceeds NOK 5,258, removed cost NOK 4,020, realized NOK 1,238.
@@ -263,9 +284,12 @@ rejected research imports, cross-origin rejection, PDF scope/links/filename, and
 
 - **No live data.** Prices are as fresh as the last research import; there is no built-in provider
   adapter yet (`src/lib/research/` is the place to add one).
-- **Dividends, splits, transfers and cash deposits/withdrawals are not supported.** Totals are
-  therefore not total return, and no time- or money-weighted return is shown. Split-adjusted price
-  series are stored but not used for charts.
+- **Cash is NOK only** and starts at each account's opening balance; there is no data-entry UI (cash
+  movements come from the seed files). No time- or money-weighted return is shown yet, and the value
+  chart shows securities only (no historical total value). Split-adjusted price series are stored but
+  not used for charts.
+- **Ordinary dividends** are recorded as cash (`DIVIDEND`), not linked to a company, and not included
+  in Combined P/L. Exchange holidays are not known when estimating settlement dates.
 - **Bankruptcies** are recorded as a `BANKRUPTCY` corporate action in the seed file: every share
   still held is written off at 0 and the remaining cost becomes a realized loss. The company then
   appears under the portfolio's **Bankrupt** filter instead of **Sold**.

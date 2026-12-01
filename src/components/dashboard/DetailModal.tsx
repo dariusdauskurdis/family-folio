@@ -1,12 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Modal } from "@/components/Modal";
 import { api } from "@/lib/api-client";
+import { googleFinanceUrl } from "@/lib/links";
 import type { InstrumentDetail, TransactionView } from "@/lib/services/dashboard-data";
 import type { AccountSlice } from "@/lib/finance/valuation";
-import { actionBadgeClass, arrow, fmtDate, fmtDateTime, fmtShortDate, FX_STATUS_LABEL, gainClass, money, nok, pct, qty, QUOTE_STATUS_LABEL, splitLabel } from "@/lib/format";
+import { actionBadgeClass, arrow, fmtDate, fmtDateTime, FX_STATUS_LABEL, gainClass, money, nok, pct, qty, QUOTE_STATUS_LABEL, splitLabel } from "@/lib/format";
 import type { Scope } from "@/lib/validation";
 import { EventItems, NewsItems } from "./NewsEvents";
 import { n, type SortColumn, useSort } from "./useSort";
@@ -60,6 +60,11 @@ export function DetailModal({ instrumentId, scope, onClose }: { instrumentId: st
                 <small>Latest price</small>
                 <b>{d.quote ? money(d.quote.price, d.quote.currency) : "No quote"}</b>
                 {d.quote && <small>{QUOTE_STATUS_LABEL[d.quote.status]}{d.quote.delayMinutes ? ` ${d.quote.delayMinutes} min` : ""} · {fmtDateTime(d.quote.marketTimestamp)}</small>}
+                <small>
+                  <a href={googleFinanceUrl(d.instrument.ticker, d.instrument.mic)} target="_blank" rel="noopener noreferrer" data-testid="price-chart-link" title="Live price and price chart on Google Finance (opens in a new tab)">
+                    Price chart on Google Finance ↗
+                  </a>
+                </small>
               </div>
               <div>
                 <small>Source</small>
@@ -86,6 +91,13 @@ export function DetailModal({ instrumentId, scope, onClose }: { instrumentId: st
                   <div><small>Unrealized P/L</small><b className={gainClass(p.unrealizedNok)}>{p.unrealizedNok !== null ? `${arrow(p.unrealizedNok)}${nok(p.unrealizedNok, { signed: true })}` : "—"}</b><small>{pct(p.unrealizedPct, { signed: true })}</small></div>
                   <div><small>Realized P/L</small><b className={gainClass(p.realizedNok)}>{nok(p.realizedNok, { signed: true })}</b></div>
                 </div>
+                <h4 className="kv-heading">Lifetime</h4>
+                <div className="kv" data-testid="lifetime">
+                  <div title="Everything paid for purchases, including fees"><small>Total paid for purchases</small><b>{nok(p.investedNok)}</b></div>
+                  <div title="Everything received from sales, after fees"><small>Total received from sales</small><b>{nok(p.proceedsNok)}</b></div>
+                  <div title="Paid for purchases minus received from sales. Profit from sales lowers it, so it is not the amount you deposited. Negative means sales brought in more than purchases cost."><small>Net in shares (bought − sold)</small><b>{nok(p.netInvestedNok)}</b></div>
+                  <div title="Realized P/L plus unrealized P/L"><small>Total return</small><b className={gainClass(p.totalReturnNok)}>{p.totalReturnNok !== null ? `${arrow(p.totalReturnNok)}${nok(p.totalReturnNok, { signed: true })}` : "—"}</b><small>{p.totalReturnNok === null ? "No current price" : "Realized + unrealized"}</small></div>
+                </div>
                 {p.accounts.length > 1 || scope === "family" ? (
                   <div className="table-wrap" style={{ marginTop: 10 }}>
                     <AccountsTable accounts={p.accounts} />
@@ -94,25 +106,6 @@ export function DetailModal({ instrumentId, scope, onClose }: { instrumentId: st
               </>
             ) : (
               <p className="muted">No transactions for this company in this portfolio.</p>
-            )}
-          </div>
-
-          <div className="modal-section">
-            <h3>Price history (daily close, {d.instrument.currency})</h3>
-            {d.closes.length > 1 ? (
-              <div style={{ width: "100%", height: 180 }} role="img" aria-label={`Daily closing prices from ${fmtDate(d.closes[0]!.date)} to ${fmtDate(d.closes.at(-1)!.date)}`}>
-                <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={d.closes} margin={{ top: 6, right: 8, bottom: 0, left: 0 }}>
-                    <CartesianGrid vertical={false} stroke="#e7ecf3" strokeDasharray="4 4" />
-                    <XAxis dataKey="date" tickFormatter={fmtShortDate} tick={{ fontSize: 11, fill: "#8794a7" }} axisLine={false} tickLine={false} minTickGap={40} />
-                    <YAxis tick={{ fontSize: 11, fill: "#8794a7" }} axisLine={false} tickLine={false} width={50} domain={["auto", "auto"]} />
-                    <Tooltip formatter={(v) => [money(v as number, d.instrument.currency), "Close"]} labelFormatter={(l) => fmtDate(String(l))} contentStyle={{ borderRadius: 8, fontSize: 12 }} />
-                    <Line type="monotone" dataKey="close" stroke="#306b9f" strokeWidth={2} dot={false} isAnimationActive={false} />
-                  </LineChart>
-                </ResponsiveContainer>
-              </div>
-            ) : (
-              <p className="muted">No daily price history imported.</p>
             )}
           </div>
 
@@ -206,9 +199,9 @@ function AccountsTable({ accounts }: { accounts: AccountSlice[] }) {
   );
 }
 
-const TYPE_LABEL: Partial<Record<TransactionView["type"], string>> = { CASH_IN_LIEU: "FRACTION PAID" };
+const TYPE_LABEL: Partial<Record<TransactionView["type"], string>> = { CASH_IN_LIEU: "FRACTION PAID", CASH_DISTRIBUTION: "CASH PAID" };
 /** Price/fee/FX only mean money for trades and fractional payouts. */
-const isTrade = (t: TransactionView) => t.type === "BUY" || t.type === "SELL" || t.type === "CASH_IN_LIEU";
+const isTrade = (t: TransactionView) => t.type === "BUY" || t.type === "SELL" || t.type === "CASH_IN_LIEU" || t.type === "CASH_DISTRIBUTION";
 
 function TransactionsTable({ transactions, scope }: { transactions: TransactionView[]; scope: Scope }) {
   const columns = useMemo<SortColumn<TransactionView>[]>(() => [
@@ -218,8 +211,9 @@ function TransactionsTable({ transactions, scope }: { transactions: TransactionV
     { key: "type", label: "Type", value: (t) => TYPE_LABEL[t.type] ?? t.type },
     { key: "shares", label: "Shares", num: true, value: (t) => (t.type === "SPLIT" ? null : n(t.quantity)) },
     { key: "price", label: "Price", num: true, value: (t) => (isTrade(t) ? n(t.price) : null) },
-    { key: "fee", label: "Fee", num: true, value: (t) => (t.type === "BUY" || t.type === "SELL" ? n(t.feeAmount) : null) },
+    { key: "fee", label: "Fee / tax", num: true, value: (t) => (t.type === "BUY" || t.type === "SELL" || t.type === "CASH_DISTRIBUTION" ? n(t.feeAmount) : null) },
     { key: "fx", label: "FX", num: true, value: (t) => (isTrade(t) && t.fxSource !== "base" ? n(t.fxRate) : null) },
+    { key: "settled", label: "Settled NOK", num: true, value: (t) => n(t.settlementNok) },
     { key: "notes", label: "Ref / notes", value: (t) => [t.brokerReference, t.notes].filter(Boolean).join(" · ") || null },
   ], [scope]);
   const { sorted, header } = useSort(transactions, columns);
@@ -234,10 +228,11 @@ function TransactionsTable({ transactions, scope }: { transactions: TransactionV
             <td>{fmtDateTime(t.executedAt)}</td>
             {scope === "family" && <td>{t.ownerName}</td>}
             <td>{t.accountName}</td>
-            <td><span className={t.type === "BUY" ? "badge" : t.type === "SELL" || t.type === "BANKRUPTCY" || t.type === "CASH_IN_LIEU" ? "badge sell" : "badge muted"}>{TYPE_LABEL[t.type] ?? t.type}</span></td>
+            <td><span className={t.type === "BUY" ? "badge" : t.type === "SELL" || t.type === "BANKRUPTCY" || t.type === "CASH_IN_LIEU" || t.type === "CASH_DISTRIBUTION" ? "badge sell" : "badge muted"}>{TYPE_LABEL[t.type] ?? t.type}</span></td>
             {t.type === "SPLIT" ? (
               <>
                 <td className="num">{splitLabel(t)}</td>
+                <td className="num">—</td>
                 <td className="num">—</td>
                 <td className="num">—</td>
                 <td className="num">—</td>
@@ -248,10 +243,12 @@ function TransactionsTable({ transactions, scope }: { transactions: TransactionV
                 <td className="num">{Number(t.price) === 0 ? <small>cash not recorded</small> : money(t.price, t.currency)}</td>
                 <td className="num">—</td>
                 <td className="num">{t.fxSource === "base" ? "—" : t.fxRate}</td>
+                <td className="num">—</td>
               </>
             ) : t.type === "BANKRUPTCY" || t.type === "CONVERT_OUT" ? (
               <>
                 <td className="num">{qty(t.quantity)}<br /><small>{t.type === "BANKRUPTCY" ? "written off" : "exchanged"}</small></td>
+                <td className="num">—</td>
                 <td className="num">—</td>
                 <td className="num">—</td>
                 <td className="num">—</td>
@@ -262,6 +259,7 @@ function TransactionsTable({ transactions, scope }: { transactions: TransactionV
                 <td className="num">{money(t.price, t.currency)}</td>
                 <td className="num">{money(t.feeAmount, t.feeCurrency)}</td>
                 <td className="num">{t.fxRate}<br /><small>{t.fxSource}</small></td>
+                <td className="num" title="Exact amount on the contract note (Oppgjørsbeløp); used for cost and realized P/L">{t.settlementNok ? money(t.settlementNok, "NOK") : "—"}</td>
               </>
             )}
             <td style={{ whiteSpace: "normal", maxWidth: 200 }}><small>{[t.brokerReference, t.notes].filter(Boolean).join(" · ") || "—"}</small></td>

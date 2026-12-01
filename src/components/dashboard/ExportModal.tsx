@@ -4,11 +4,13 @@ import { useState } from "react";
 import { Modal } from "@/components/Modal";
 import type { Scope } from "@/lib/validation";
 
-export function ExportModal({ open, onClose, scope, name }: { open: boolean; onClose: () => void; scope: Scope; name: string }) {
+export function ExportModal({ open, onClose, scope, name, accountId = null, accountName = null }: { open: boolean; onClose: () => void; scope: Scope; name: string; accountId?: string | null; accountName?: string | null }) {
   const [opts, setOpts] = useState({ transactions: false, realized: true, sources: true, hideAmounts: false });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const query = new URLSearchParams(Object.entries(opts).filter(([, v]) => v).map(([k]) => [k, "1"])).toString();
+  const params = new URLSearchParams(Object.entries(opts).filter(([, v]) => v).map(([k]) => [k, "1"]));
+  if (accountId) params.set("account", accountId);
+  const query = params.toString();
 
   async function generate() {
     setBusy(true);
@@ -48,11 +50,11 @@ export function ExportModal({ open, onClose, scope, name }: { open: boolean; onC
   return (
     <Modal open={open} onClose={onClose} title={`Export ${name} PDF`} testId="export-modal">
       <p className="muted" style={{ lineHeight: 1.6 }}>
-        A4 report for the <b>{name}</b> portfolio only: summary metrics, value chart, allocation, holdings, investment briefing, related news and events.
+        A4 report for the <b>{name}</b> portfolio{accountName ? <> — account <b>{accountName}</b> only</> : " only"}: summary metrics, value chart, allocation, holdings, investment briefing, related news and events.
         The file is downloaded to this computer and never sent anywhere.
       </p>
       <div className="modal-section">
-        {toggle("transactions", "Include transaction history", scope === "family" ? "Includes both Darius’s and Rona’s transactions." : `Only ${name}’s transactions.`)}
+        {toggle("transactions", "Include transaction and cash history", scope === "family" ? "Includes both Darius’s and Rona’s transactions." : `Only ${name}’s transactions.`)}
         {toggle("realized", "Include realized P/L")}
         {toggle("sources", "Include source appendix")}
         {toggle("hideAmounts", "Hide sensitive amounts", "NOK amounts and share counts are masked; percentages remain.")}

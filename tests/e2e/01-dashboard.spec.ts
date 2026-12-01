@@ -182,3 +182,36 @@ test.describe("dashboard layout and scope switching (read-only)", () => {
     }
   });
 });
+
+test.describe("accounts and cash", () => {
+  test("Darius shows total value with cash; the account selector limits every section to one account", async ({ page }) => {
+    await page.goto("/");
+    await page.getByTestId("tab-darius").click();
+    const card = page.getByTestId("accounts-card");
+    await expect(card).toContainText("Accounts & cash");
+    await expect(card.locator("table").first().locator("tbody tr")).toHaveCount(3); // two accounts + total
+    await expect(page.getByTestId("metric-total")).not.toContainText("—");
+    await expect(page.getByTestId("cash-flows")).toContainText("between own accounts");
+    const select = page.getByTestId("account-select");
+    await expect(select.locator("option")).toHaveCount(3);
+    await page.getByTestId("alloc-with-cash").click();
+    await expect(page.getByTestId("allocation").locator(".legend-row", { hasText: "Cash" })).toHaveCount(1);
+    const allValue = await page.getByTestId("metric-value").innerText();
+    await select.selectOption({ label: "Demo ordinary" });
+    await expect(page.getByTestId("metric-value")).not.toHaveText(allValue);
+    await expect(card.locator("table").first().locator("tbody tr")).toHaveCount(1);
+    await expect(page.getByTestId("row-EXMS")).toHaveCount(0); // held only in the ASK
+    await page.getByTestId("filter-All").click();
+    await expect(page.getByTestId("row-NRDC")).toHaveCount(1); // sold, in the ordinary account
+    await page.getByTestId("filter-Active").click();
+  });
+
+  test("Rona's cash is unknown, not zero", async ({ page }) => {
+    await page.goto("/");
+    await page.getByTestId("tab-rona").click();
+    await expect(page.getByTestId("account-select")).toHaveCount(0); // one account only
+    await expect(page.getByTestId("metric-cash")).toContainText("—");
+    await expect(page.getByTestId("metric-total")).toContainText("Cash not tracked");
+    await expect(page.getByTestId("accounts-card")).toContainText("not tracked");
+  });
+});

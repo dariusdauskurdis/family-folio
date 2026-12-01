@@ -11,6 +11,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ scop
   if (!parsed.success) return json({ errors: ["Invalid scope."] }, 400);
   const query = new URLSearchParams();
   for (const k of REPORT_OPTIONS) if (req.nextUrl.searchParams.get(k) === "1") query.set(k, "1");
+  const account = req.nextUrl.searchParams.get("account");
+  if (account && /^[A-Za-z0-9-]{1,64}$/.test(account)) query.set("account", account);
   try {
     const pdf = await renderReportPdf(req.nextUrl.origin, parsed.data, query);
     const date = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Oslo" }).format(new Date());

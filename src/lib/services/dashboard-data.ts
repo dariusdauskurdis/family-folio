@@ -6,6 +6,7 @@ import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import {
   accounts,
+  cashTransactions,
   companyResearch,
   dailyPrices,
   events,
@@ -21,6 +22,7 @@ import {
   sources,
   transactions,
 } from "../db/schema";
+import { buildCashFlows, CASH_TYPE_LABEL, type CashBreakdown, type CashFlow, type CashTx, osloDate, scopeCash } from "../finance/cash";
 import { buildHistory, type DatedValue, type HistoryPoint } from "../finance/history";
 import { buildPositions, compareTx, type LedgerTx, type PositionState } from "../finance/ledger";
 import { buildYearly, type YearRow } from "../finance/yearly";
@@ -41,6 +43,7 @@ import {
 } from "../finance/valuation";
 import type { AnalysisBody } from "../research/schema";
 import type { Scope } from "../validation";
+import { toCashTx } from "./cash";
 import { transactionFingerprint } from "./fingerprint";
 import { toLedgerTx } from "./transactions";
 
@@ -71,6 +74,10 @@ export interface LedgerSnapshot {
   instrumentOrder: string[];
   positions: Map<string, PositionState>;
   ledgerError: string | null;
+  cash: CashTx[];
+  /** Cash movements of every account (trades' cash legs + cash transactions); empty when the ledger is invalid. */
+  cashFlows: CashFlow[];
+  profileNames: Map<string, string>;
 }
 
 export function loadLedger(db: Db): LedgerSnapshot {
@@ -78,14 +85,20 @@ export function loadLedger(db: Db): LedgerSnapshot {
   const ledger = txRows.map(toLedgerTx);
   const accRows = db.select().from(accounts).orderBy(asc(accounts.createdAt)).all();
   const instRows = db.select().from(instruments).orderBy(asc(instruments.createdAt), asc(instruments.ticker)).all();
+  const cash = db.select().from(cashTransactions).all().map(toCashTx);
   let positions = new Map<string, PositionState>();
   let ledgerError: string | null = null;
+  let cashFlows: CashFlow[] = [];
   try {
     positions = buildPositions(ledger);
+    cashFlows = buildCashFlows({ cash, trades: ledger, instrumentMic: new Map(instRows.map((i) => [i.id, i.mic])) });
   } catch (e) {
     ledgerError = (e as Error).message;
   }
   return {
+    cash,
+    cashFlows,
+    profileNames: new Map(db.select().from(profiles).all().map((p) => [p.id, p.displayName])),
     txRows,
     ledger,
     accounts: new Map(accRows.map((a) => [a.id, { id: a.id, name: a.name, profileId: a.profileId, accountType: a.accountType, broker: a.broker }])),
@@ -236,8 +249,86 @@ export interface EventView {
   isPast: boolean;
 }
 
+export interface CashFlowView {
+  id: string;
+  accountId: string;
+  accountName: string;
+  kind: CashFlow["kind"];
+  /** e.g. "Dividend", "Buy TSLA", "Transfer out". */
+  label: string;
+  bookedDate: string;
+  valueDate: string;
+  amountNok: string;
+  pending: boolean;
+  estimatedDate: boolean;
+  /** A transfer whose other leg is also in this view (moves money between the selected accounts). */
+  internal: boolean;
+  notes: string | null;
+}
+
+export interface AccountOverview {
+  id: string;
+  name: string;
+  accountType: string;
+  broker: string | null;
+  ownerName: string;
+  /** Known market value of the account's holdings. */
+  securitiesNok: string;
+  securitiesComplete: boolean;
+  cashTracked: boolean;
+  cashTrackedFrom: string | null;
+  settledCashNok: string | null;
+  pendingCashNok: string | null;
+  /** securities + settled + pending; null while the cash is unknown. */
+  totalNok: string | null;
+  firstNegative: { date: string; balanceNok: string } | null;
+  cashError: string | null;
+}
+
+export interface CashView {
+  /** Every selected account has a verified opening balance. */
+  complete: boolean;
+  untrackedAccounts: string[];
+  trackedFrom: string | null;
+  settledNok: string | null;
+  pendingNok: string | null;
+  /** settled + pending. */
+  totalNok: string | null;
+  breakdown: CashBreakdown | null;
+  /** Newest first. */
+  flows: CashFlowView[];
+  pending: CashFlowView[];
+  unclassifiedCount: number;
+  warnings: string[];
+}
+
+export interface TotalsView {
+  /** Known securities value (same as metrics.valueNok). */
+  securitiesNok: string;
+  settledCashNok: string | null;
+  pendingCashNok: string | null;
+  /** securities + settled cash + pending settlements; null when no selected account has cash tracked. */
+  totalNok: string | null;
+  /** False when some holdings are unpriced or some account's cash is unknown. */
+  complete: boolean;
+}
+
+export interface AccountOption {
+  id: string;
+  label: string;
+  accountType: string;
+}
+
 export interface DashboardView {
   scope: Scope;
+  /** The single account this view is limited to, or null for every account in the portfolio. */
+  accountId: string | null;
+  accountName: string | null;
+  /** Accounts of the portfolio (for the account selector). */
+  accountOptions: AccountOption[];
+  accounts: AccountOverview[];
+  cash: CashView;
+  totals: TotalsView;
   title: string;
   description: string;
   generatedAt: string;
@@ -392,8 +483,103 @@ export function eventsFor(db: Db, instrumentIds: string[], snap: Pick<LedgerSnap
     });
 }
 
-export function buildDashboard(db: Db, scope: Scope, now = new Date(), snap = loadLedger(db)): DashboardView {
-  const accountIds = scopeAccountIds(snap, scope);
+const TRADE_LABEL: Record<string, string> = { BUY: "Buy", SELL: "Sale", CASH_DISTRIBUTION: "Cash distribution", CASH_IN_LIEU: "Fraction paid" };
+
+function accountLabel(snap: LedgerSnapshot, scope: Scope, id: string): string {
+  const a = snap.accounts.get(id)!;
+  return scope === "family" ? `${snap.profileNames.get(a.profileId) ?? a.profileId} · ${a.name}` : a.name;
+}
+
+/** Cash, account overview and totals for the selected accounts. */
+function cashAndAccounts(snap: LedgerSnapshot, scope: Scope, accountIds: Set<string>, positions: readonly ScopePosition[], today: string) {
+  const ids = [...snap.accounts.keys()].filter((id) => accountIds.has(id));
+  const sc = scopeCash(snap.cashFlows, ids, today);
+  const internalIds = new Set<string>();
+  const legs = new Map<string, number>();
+  for (const a of sc.accounts) for (const f of a.flows) if (f.transferId) legs.set(f.transferId, (legs.get(f.transferId) ?? 0) + 1);
+  for (const [t, n] of legs) if (n >= 2) internalIds.add(t);
+  const flowView = (f: CashFlow): CashFlowView => ({
+    id: f.id,
+    accountId: f.accountId,
+    accountName: accountLabel(snap, scope, f.accountId),
+    kind: f.kind,
+    label: f.kind === "TRADE" ? `${TRADE_LABEL[f.tradeType ?? ""] ?? f.tradeType} ${snap.instruments.get(f.instrumentId ?? "")?.ticker ?? ""}`.trim() : CASH_TYPE_LABEL[f.kind],
+    bookedDate: f.bookedDate,
+    valueDate: f.valueDate,
+    amountNok: f.amount.toFixed(2),
+    pending: f.valueDate > today,
+    estimatedDate: f.estimatedDate,
+    internal: !!f.transferId && internalIds.has(f.transferId),
+    notes: f.notes,
+  });
+  const flows = sc.accounts.flatMap((a) => a.flows).sort((a, b) => b.bookedDate.localeCompare(a.bookedDate) || b.valueDate.localeCompare(a.valueDate) || b.id.localeCompare(a.id)).map(flowView);
+  // Securities per account: each account's share of the instrument's value.
+  const secByAccount = new Map<string, { value: Dec; complete: boolean }>();
+  for (const id of ids) secByAccount.set(id, { value: dec(0), complete: true });
+  for (const p of positions) {
+    if (!p.active) continue;
+    for (const slice of p.accounts) {
+      const s = secByAccount.get(slice.accountId);
+      if (!s || !dec(slice.quantity).greaterThan(0)) continue;
+      if (p.valueNok === null) s.complete = false;
+      else s.value = s.value.plus(dec(p.valueNok).times(dec(slice.quantity)).dividedBy(dec(p.quantity)));
+    }
+  }
+  const accountsOverview: AccountOverview[] = sc.accounts.map((c) => {
+    const a = snap.accounts.get(c.accountId)!;
+    const sec = secByAccount.get(c.accountId)!;
+    return {
+      id: a.id,
+      name: accountLabel(snap, scope, a.id),
+      accountType: a.accountType,
+      broker: a.broker,
+      ownerName: snap.profileNames.get(a.profileId) ?? a.profileId,
+      securitiesNok: sec.value.toFixed(2),
+      securitiesComplete: sec.complete,
+      cashTracked: c.tracked,
+      cashTrackedFrom: c.trackedFrom,
+      settledCashNok: c.settledNok,
+      pendingCashNok: c.pendingNok,
+      totalNok: c.totalNok !== null ? sec.value.plus(dec(c.totalNok)).toFixed(2) : null,
+      firstNegative: c.firstNegative,
+      cashError: c.error,
+    };
+  });
+  const warnings: string[] = [];
+  for (const a of accountsOverview) {
+    if (a.cashError) warnings.push(`${a.name}: ${a.cashError}`);
+    else if (!a.cashTracked) warnings.push(`${a.name}: cash is not tracked (no opening balance), so its cash is unknown and not counted as zero.`);
+    if (a.firstNegative) warnings.push(`${a.name}: the cash balance goes below zero on ${a.firstNegative.date} (${a.firstNegative.balanceNok} NOK). A deposit or another movement is probably missing.`);
+  }
+  const unclassified = sc.accounts.reduce((n, a) => n + a.unclassifiedCount, 0);
+  if (unclassified) warnings.push(`${unclassified} cash movement${unclassified > 1 ? "s are" : " is"} not classified yet (counted in the balance, not as income).`);
+  const pending = flows.filter((f) => f.pending).reverse();
+  if (pending.some((f) => f.estimatedDate)) warnings.push("Some pending settlement dates are estimated (T+1 US, T+2 other markets, weekdays only).");
+  const cash: CashView = {
+    complete: sc.complete,
+    untrackedAccounts: accountsOverview.filter((a) => !a.cashTracked).map((a) => a.name),
+    trackedFrom: sc.trackedFrom,
+    settledNok: sc.settledNok,
+    pendingNok: sc.pendingNok,
+    totalNok: sc.totalNok,
+    breakdown: sc.breakdown,
+    flows,
+    pending,
+    unclassifiedCount: unclassified,
+    warnings,
+  };
+  return { cash, accountsOverview, ids };
+}
+
+/**
+ * Dashboard data for a portfolio, or for one of its accounts when `accountId` is given (an id outside
+ * the portfolio is ignored). Holdings, value, P/L, allocation, chart, yearly returns and cash all
+ * follow the same account selection.
+ */
+export function buildDashboard(db: Db, scope: Scope, now = new Date(), snap = loadLedger(db), accountId: string | null = null): DashboardView {
+  const scopeIds = scopeAccountIds(snap, scope);
+  const account = accountId && scopeIds.has(accountId) ? accountId : null;
+  const accountIds = account ? new Set([account]) : scopeIds;
   const ledger = snap.ledger.filter((t) => accountIds.has(t.accountId));
   const fingerprint = transactionFingerprint(ledger);
   const scoped = aggregateScope({
@@ -409,7 +595,15 @@ export function buildDashboard(db: Db, scope: Scope, now = new Date(), snap = lo
   const recs = recommendationViews(db, scope, fingerprint);
   const positions: PositionView[] = scoped.map((p) => ({ ...p, recommendation: recs.get(p.instrument.id) ?? null }));
   const metrics = computeMetrics(positions);
-  const allocation = computeAllocation(positions);
+  const { cash, accountsOverview, ids: selectedIds } = cashAndAccounts(snap, scope, accountIds, positions, osloDate(now));
+  const allocation = computeAllocation(positions, cash.totalNok !== null && cash.complete ? cash.totalNok : null);
+  const totals: TotalsView = {
+    securitiesNok: metrics.valueNok,
+    settledCashNok: cash.settledNok,
+    pendingCashNok: cash.pendingNok,
+    totalNok: cash.totalNok !== null ? dec(metrics.valueNok).plus(dec(cash.totalNok)).toFixed(2) : null,
+    complete: cash.complete && metrics.unpricedTickers.length === 0,
+  };
   const instrumentIds = [...new Set(ledger.map((t) => t.instrumentId))];
   const closes = closesFor(db, instrumentIds);
   const fx = fxSeries(db, [...new Set(instrumentIds.map((id) => snap.instruments.get(id)?.currency ?? "NOK"))]);
@@ -443,6 +637,12 @@ export function buildDashboard(db: Db, scope: Scope, now = new Date(), snap = lo
   const labels = SCOPE_LABELS[scope];
   return {
     scope,
+    accountId: account,
+    accountName: account ? accountLabel(snap, scope, account) : null,
+    accountOptions: [...scopeIds].filter((id) => snap.accounts.has(id)).map((id) => ({ id, label: accountLabel(snap, scope, id), accountType: snap.accounts.get(id)!.accountType })),
+    accounts: accountsOverview.filter((a) => selectedIds.includes(a.id)),
+    cash,
+    totals,
     title: labels.title,
     description: labels.description,
     generatedAt: now.toISOString(),
@@ -471,7 +671,7 @@ export interface TransactionView {
   accountType: string;
   instrumentId: string;
   ticker: string;
-  type: "BUY" | "SELL" | "SPLIT" | "BANKRUPTCY" | "CONVERT_OUT" | "CONVERT_IN" | "CASH_IN_LIEU";
+  type: "BUY" | "SELL" | "SPLIT" | "BANKRUPTCY" | "CONVERT_OUT" | "CONVERT_IN" | "CASH_IN_LIEU" | "CASH_DISTRIBUTION";
   executedAt: string;
   sequence: number;
   quantity: string;
@@ -481,13 +681,15 @@ export interface TransactionView {
   feeCurrency: string;
   fxRate: string;
   fxSource: string;
+  settlementNok: string | null;
   brokerReference: string | null;
   notes: string | null;
   updatedAt: string;
 }
 
-export function transactionViews(db: Db, snap: LedgerSnapshot, scope: Scope, instrumentId?: string): TransactionView[] {
-  const ids = scopeAccountIds(snap, scope);
+export function transactionViews(db: Db, snap: LedgerSnapshot, scope: Scope, instrumentId?: string, accountId?: string | null): TransactionView[] {
+  const scopeIds = scopeAccountIds(snap, scope);
+  const ids = accountId && scopeIds.has(accountId) ? new Set([accountId]) : scopeIds;
   const names = new Map(db.select().from(profiles).all().map((p) => [p.id, p.displayName]));
   return snap.txRows
     .filter((t) => ids.has(t.accountId) && (!instrumentId || t.instrumentId === instrumentId))
@@ -513,6 +715,7 @@ export function transactionViews(db: Db, snap: LedgerSnapshot, scope: Scope, ins
         feeCurrency: t.feeCurrency,
         fxRate: t.fxRate,
         fxSource: t.fxSource,
+        settlementNok: t.settlementNok,
         brokerReference: t.brokerReference,
         notes: t.notes,
         updatedAt: t.updatedAt,
@@ -526,7 +729,6 @@ export interface InstrumentDetail {
   position: PositionView | null;
   quote: (QuoteInput & { status: string }) | null;
   fx: { status: string; rate: string | null; date: string | null };
-  closes: { date: string; close: number }[];
   research: {
     asOf: string;
     summary: string;
@@ -561,14 +763,12 @@ export function buildInstrumentDetail(db: Db, scope: Scope, instrumentId: string
     .orderBy(desc(recommendations.createdAt))
     .limit(20)
     .all();
-  const closes = closesFor(db, [instrumentId]).get(instrumentId) ?? [];
   return {
     scope,
     instrument: { id: inst.id, ticker: inst.ticker, mic: inst.mic, name: inst.name, currency: inst.currency, sector: inst.sector, country: inst.country, isin: inst.isin },
     position,
     quote: q ? { ...q, status: classifyQuote(q, inst.currency, now) } : null,
     fx: { status: fxStatus, rate: inst.currency === "NOK" ? "1" : (fxRow?.rate ?? null), date: fxRow?.date ?? null },
-    closes: closes.map((c) => ({ date: c.date, close: Number(c.value) })),
     research: research
       ? (() => {
           const evidence = parseJson<{ statement: string; sourceIds: string[] }[]>(research.evidence, []);

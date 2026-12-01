@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CASH_SIGN, CASH_TYPES } from "./finance/cash";
 import { DECIMAL_RE, dec } from "./finance/decimal";
 
 export const SCOPES = ["darius", "rona", "family"] as const;
@@ -53,7 +54,7 @@ export const transactionInputSchema = z
     newAccount: newAccountSchema.optional(),
     instrumentId: z.string().min(1).optional(),
     newInstrument: newInstrumentSchema.optional(),
-    type: z.enum(["BUY", "SELL", "SPLIT", "BANKRUPTCY", "CONVERT_OUT", "CONVERT_IN", "CASH_IN_LIEU"]),
+    type: z.enum(["BUY", "SELL", "SPLIT", "BANKRUPTCY", "CONVERT_OUT", "CONVERT_IN", "CASH_IN_LIEU", "CASH_DISTRIBUTION"]),
     executedAt: isoDateTimeSchema,
     quantity: positiveDecimal,
     /** Zero only for a BANKRUPTCY, CONVERT_OUT or CASH_IN_LIEU (checked below). */
@@ -63,6 +64,10 @@ export const transactionInputSchema = z
     feeCurrency: currencySchema,
     fxRate: positiveDecimal,
     fxSource: z.enum(["broker", "estimated", "base"]),
+    /** BUY/SELL/CASH_DISTRIBUTION only: exact NOK settled on the contract note ("Oppgjørsbeløp"), positive. */
+    settlementNok: positiveDecimal.nullish(),
+    /** BUY/SELL only: the date the cash moves ("Rentedato"); omitted = estimated from the settlement cycle. */
+    settlementDate: isoDateSchema.nullish(),
     brokerReference: optionalText(80),
     notes: optionalText(1000),
     confirmDuplicate: z.boolean().optional().default(false),
@@ -71,6 +76,9 @@ export const transactionInputSchema = z
   .superRefine((v, ctx) => {
     if (!v.accountId === !v.newAccount) ctx.addIssue({ code: "custom", path: ["accountId"], message: "Choose an existing account or create a new one" });
     if (!v.instrumentId === !v.newInstrument) ctx.addIssue({ code: "custom", path: ["instrumentId"], message: "Choose an existing company or add a new one" });
+    if (v.settlementNok != null && v.type !== "BUY" && v.type !== "SELL" && v.type !== "CASH_DISTRIBUTION") ctx.addIssue({ code: "custom", path: ["settlementNok"], message: "Only a buy, a sell or a cash distribution has a settlement amount" });
+    if (v.settlementDate != null && v.type !== "BUY" && v.type !== "SELL") ctx.addIssue({ code: "custom", path: ["settlementDate"], message: "Only a buy or a sell has a settlement date" });
+    if (v.settlementDate != null && v.settlementDate < v.executedAt.slice(0, 10)) ctx.addIssue({ code: "custom", path: ["settlementDate"], message: "Settlement cannot be before the trade" });
     if (Date.parse(v.executedAt) > Date.now() + 5 * 60_000) ctx.addIssue({ code: "custom", path: ["executedAt"], message: "Execution date cannot be in the future" });
     if (Date.parse(v.executedAt) < Date.parse("1970-01-01T00:00:00Z")) ctx.addIssue({ code: "custom", path: ["executedAt"], message: "Execution date is too early" });
     if (v.type === "BANKRUPTCY" || v.type === "CONVERT_OUT") {
@@ -111,3 +119,69 @@ export type TransactionInput = z.infer<typeof transactionInputSchema>;
 export function zodMessages(err: z.ZodError): string[] {
   return err.issues.map((i) => (i.path.length ? `${i.path.join(".")}: ${i.message}` : i.message));
 }
+
+const signedDecimal = decimalString;
+/** Statement dates may be up to a few days ahead of today only for the value date (pending items). */
+const MAX_VALUE_DATE_AHEAD_DAYS = 10;
+function todayPlus(days: number) {
+  return new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+}
+
+/** One cash movement that is not a trade. Amount is signed NOK as on the statement (+ in, − out). */
+export const cashInputSchema = z
+  .object({
+    profileId: profileIdSchema,
+    accountId: z.string().min(1),
+    type: z.enum(CASH_TYPES).refine((t) => t !== "TRANSFER_IN" && t !== "TRANSFER_OUT", "Record a transfer with both accounts (createTransfer)"),
+    bookedDate: isoDateSchema,
+    /** Defaults to bookedDate. */
+    valueDate: isoDateSchema.optional(),
+    amount: signedDecimal,
+    currency: currencySchema.default("NOK"),
+    reference: optionalText(80),
+    source: optionalText(200),
+    notes: optionalText(1000),
+    confirmDuplicate: z.boolean().optional().default(false),
+  })
+  .strict()
+  .superRefine((v, ctx) => cashChecks(v, ctx));
+export type CashInput = z.infer<typeof cashInputSchema>;
+
+/** Money moved between two of the household's own accounts: written as a linked TRANSFER_OUT / TRANSFER_IN pair. */
+export const transferInputSchema = z
+  .object({
+    profileId: profileIdSchema,
+    fromAccountId: z.string().min(1),
+    toAccountId: z.string().min(1),
+    bookedDate: isoDateSchema,
+    valueDate: isoDateSchema.optional(),
+    /** Positive NOK amount moved. */
+    amount: positiveDecimal,
+    currency: currencySchema.default("NOK"),
+    reference: optionalText(80),
+    source: optionalText(200),
+    notes: optionalText(1000),
+    confirmDuplicate: z.boolean().optional().default(false),
+  })
+  .strict()
+  .superRefine((v, ctx) => {
+    if (v.fromAccountId === v.toAccountId) ctx.addIssue({ code: "custom", path: ["toAccountId"], message: "A transfer needs two different accounts" });
+    cashChecks({ ...v, type: "TRANSFER_OUT", amount: `-${v.amount}` }, ctx);
+  });
+export type TransferInput = z.infer<typeof transferInputSchema>;
+
+function cashChecks(v: { type: (typeof CASH_TYPES)[number]; bookedDate: string; valueDate?: string; amount: string; currency: string }, ctx: z.RefinementCtx) {
+  if (v.currency !== "NOK") ctx.addIssue({ code: "custom", path: ["currency"], message: "Only NOK cash is supported so far" });
+  if (v.bookedDate > todayPlus(0)) ctx.addIssue({ code: "custom", path: ["bookedDate"], message: "Date cannot be in the future" });
+  if (v.valueDate && v.valueDate < v.bookedDate) ctx.addIssue({ code: "custom", path: ["valueDate"], message: "Value date cannot be before the booking date" });
+  if (v.valueDate && v.valueDate > todayPlus(MAX_VALUE_DATE_AHEAD_DAYS)) ctx.addIssue({ code: "custom", path: ["valueDate"], message: "Value date is too far in the future" });
+  if (!DECIMAL_RE.test(v.amount)) return;
+  const a = dec(v.amount);
+  const sign = CASH_SIGN[v.type];
+  if (sign === 1 && !a.greaterThan(0)) ctx.addIssue({ code: "custom", path: ["amount"], message: `${v.type} must be a positive amount (money in)` });
+  if (sign === -1 && !a.lessThan(0)) ctx.addIssue({ code: "custom", path: ["amount"], message: `${v.type} must be a negative amount (money out)` });
+  if (sign === 0 && v.type !== "OPENING_BALANCE" && a.isZero()) ctx.addIssue({ code: "custom", path: ["amount"], message: "Amount cannot be zero" });
+}
+
+export const accountTypeSchema = z.enum(["ordinary", "ASK", "other", "unknown"]);
+export type AccountType = z.infer<typeof accountTypeSchema>;

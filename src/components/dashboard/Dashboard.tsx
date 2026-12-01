@@ -9,6 +9,7 @@ import { ValueChart } from "./ValueChart";
 import { AllocationCard } from "./AllocationCard";
 import { PortfolioTable, type Filter } from "./PortfolioTable";
 import { YearlyReturns } from "./YearlyReturns";
+import { AccountsCard } from "./AccountsCard";
 import { Briefing } from "./Briefing";
 import { NewsCard, EventsCard } from "./NewsEvents";
 import { DetailModal } from "./DetailModal";
@@ -35,6 +36,8 @@ export function Dashboard({ views, lastUpdated, initialScope }: { views: Views; 
   const [filter, setFilter] = useState<Filter>("Active");
   const [detailId, setDetailId] = useState<string | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
+  // Selected account per portfolio; "" = all accounts.
+  const [accountByScope, setAccountByScope] = useState<Partial<Record<Scope, string>>>({});
 
   useEffect(() => {
     try {
@@ -54,8 +57,12 @@ export function Dashboard({ views, lastUpdated, initialScope }: { views: Views; 
     persistScope(s);
   };
 
-  const view = views[scope];
+  const sv = views[scope];
+  const accountId = accountByScope[scope] ?? "";
+  const view = (accountId && sv.byAccount[accountId]) || sv.all;
+  const options = sv.all.accountOptions;
   const name = SCOPES.find((s) => s.id === scope)!.label;
+  const viewKey = `${scope}:${view.accountId ?? "all"}`;
   const closeDetail = useCallback(() => setDetailId(null), []);
   const closeExport = useCallback(() => setExportOpen(false), []);
 
@@ -72,7 +79,16 @@ export function Dashboard({ views, lastUpdated, initialScope }: { views: Views; 
       </nav>
 
       <div className="top">
-        <div>
+        <div className="top-left">
+          {options.length > 1 && (
+            <label className="account-select">
+              <span>Account</span>
+              <select value={view.accountId ?? ""} onChange={(e) => setAccountByScope((m) => ({ ...m, [scope]: e.target.value }))} data-testid="account-select">
+                <option value="">All accounts</option>
+                {options.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+              </select>
+            </label>
+          )}
           <h2 className="sr-only" data-testid="scope-title">{view.title}</h2>
           <p className="muted" style={{ fontSize: 12 }} data-testid="last-updated">
             Market data last updated: {lastUpdated ? fmtDateTime(lastUpdated) : "never"}
@@ -95,7 +111,8 @@ export function Dashboard({ views, lastUpdated, initialScope }: { views: Views; 
       </section>
 
       <PortfolioTable view={view} filter={filter} onFilter={setFilter} onOpen={setDetailId} />
-      <YearlyReturns key={scope} view={view} />
+      <AccountsCard key={`acc-${viewKey}`} view={view} />
+      <YearlyReturns key={viewKey} view={view} />
       <Briefing view={view} />
 
       <section className="grid lower">
@@ -104,7 +121,7 @@ export function Dashboard({ views, lastUpdated, initialScope }: { views: Views; 
       </section>
 
       <DetailModal instrumentId={detailId} scope={scope} onClose={closeDetail} />
-      <ExportModal open={exportOpen} onClose={closeExport} scope={scope} name={name} />
+      <ExportModal open={exportOpen} onClose={closeExport} scope={scope} name={name} accountId={view.accountId} accountName={view.accountName} />
     </main>
   );
 }

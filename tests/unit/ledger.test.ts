@@ -19,6 +19,54 @@ function tx(p: Partial<LedgerTx> & Pick<LedgerTx, "type" | "quantity" | "price">
   };
 }
 
+describe("broker settlement amount (Oppgjørsbeløp)", () => {
+  it("uses the exact settled NOK for cost and proceeds, including charges like the SEC fee", () => {
+    // DNB contract note: 5 × 415 USD, kurtasje 10 USD, SEC fee 0.05 USD, FX 9.8129 → 20 263.15 NOK.
+    const buy = tx({ type: "BUY", quantity: "10", price: "380", feeAmount: "10", fxRate: "9.9", settlementNok: "37719.12" });
+    const sell = tx({ type: "SELL", quantity: "5", price: "415", feeAmount: "98.13", feeCurrency: "NOK", fxRate: "9.8129", settlementNok: "20263.15" });
+    const pos = buildPositions([buy, sell]).get(positionKey("acc-d", "usd1"))!;
+    expect(pos.investedNok.toFixed()).toBe("37719.12");
+    expect(pos.proceedsNok.toFixed()).toBe("20263.15");
+    expect(pos.realizedNok.toFixed()).toBe("1403.59"); // 20 263.15 − 37 719.12 / 2
+    expect(pos.costNative.toFixed()).toBe("1905"); // native ledger unchanged: (10 × 380 + 10) / 2
+  });
+
+  it("falls back to quantity × price × FX ± fee without a settlement amount", () => {
+    const sell = [tx({ type: "BUY", quantity: "5", price: "400", fxRate: "10" }), tx({ type: "SELL", quantity: "5", price: "415", feeAmount: "98.13", feeCurrency: "NOK", fxRate: "9.8129" })];
+    expect(buildPositions(sell).get(positionKey("acc-d", "usd1"))!.proceedsNok.toFixed()).toBe("20263.6375");
+  });
+
+  it("books a cash distribution as realized without touching shares or cost", () => {
+    // Rallybio: USD 13.90 per share on 2.625 shares, 15 % withheld, DNB net 301.28 NOK.
+    const rows = [
+      tx({ type: "BUY", quantity: "2.625", price: "30", fxRate: "10" }),
+      tx({ type: "CASH_DISTRIBUTION", quantity: "2.625", price: "13.90", feeAmount: "5.473125", fxRate: "9.714205", settlementNok: "301.28" }),
+    ];
+    const pos = buildPositions(rows).get(positionKey("acc-d", "usd1"))!;
+    expect(pos.quantity.toFixed()).toBe("2.625");
+    expect(pos.costNok.toFixed()).toBe("787.5");
+    expect(pos.realizedNok.toFixed()).toBe("301.28");
+    const partial = [rows[0]!, tx({ type: "CASH_DISTRIBUTION", quantity: "1", price: "13.90", fxRate: "9.7" })];
+    expect(validateLedger(partial)?.message).toMatch(/paid on all 2.625 shares held \(or the 2 whole shares\)/);
+  });
+
+  it("allows a distribution paid only on the whole shares (broker pays 2 of 2.625)", () => {
+    // Fictional: 2 × 10 USD × FX 10 = 200 NOK, 30 NOK tax withheld (15 %), net 170.
+    const rows = [
+      tx({ type: "BUY", quantity: "2.625", price: "30", fxRate: "10" }),
+      tx({ type: "CASH_DISTRIBUTION", quantity: "2", price: "10", feeAmount: "30", feeCurrency: "NOK", fxRate: "10", settlementNok: "170" }),
+    ];
+    const pos = buildPositions(rows).get(positionKey("acc-d", "usd1"))!;
+    expect(pos.quantity.toFixed()).toBe("2.625");
+    expect(pos.realizedNok.toFixed()).toBe("170");
+  });
+
+  it("rejects a settlement amount far from the computed amount (likely a typo)", () => {
+    const rows = [tx({ type: "BUY", quantity: "5", price: "400", fxRate: "10" }), tx({ type: "SELL", quantity: "5", price: "415", feeAmount: "98.13", feeCurrency: "NOK", fxRate: "9.8129", settlementNok: "2026.31" })];
+    expect(validateLedger(rows)?.message).toMatch(/settles 2026.31 NOK/);
+  });
+});
+
 describe("moving weighted-average ledger — specification example", () => {
   const buy = tx({ type: "BUY", quantity: "10", price: "100", feeAmount: "5", fxRate: "10" });
   const sell = tx({ type: "SELL", quantity: "4", price: "120", feeAmount: "2", fxRate: "11" });
@@ -200,6 +248,23 @@ describe("scope aggregation", () => {
     expect(closed.valueNok).toBe("0");
     expect(closed.avgCostNative).toBeNull();
     expect(closed.realizedNok).toBe("20");
+  });
+
+  it("reports lifetime money in/out and total return per company and per scope", () => {
+    const darius = run(["d1"]);
+    const closed = darius.find((p) => p.instrument.id === "closed")!;
+    expect(closed).toMatchObject({ investedNok: "100", proceedsNok: "120", netInvestedNok: "-20", totalReturnNok: "20" });
+    const shared = darius.find((p) => p.instrument.id === "shared")!;
+    expect(shared).toMatchObject({ investedNok: "2000", proceedsNok: "0", netInvestedNok: "2000", totalReturnNok: "1000" });
+
+    const family = run(["d1", "d2", "r1"]);
+    // An active position without a usable FX rate has no total return.
+    expect(family.find((p) => p.instrument.id === "eur")!.totalReturnNok).toBeNull();
+    const m = computeMetrics(family);
+    expect(m.investedNok).toBe(String(2000 + 1000 + 3000 + 550 + 100));
+    expect(m.proceedsNok).toBe("120");
+    expect(m.netInvestedNok).toBe(String(6650 - 120));
+    expect(m.totalReturnNok).toBe("770"); // realized 20 + unrealized of priced holdings 750
   });
 
   it("flags stale quotes", () => {

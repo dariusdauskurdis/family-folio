@@ -25,6 +25,30 @@
  * (23:59 Oslo); their whole cost becomes a realized loss. "quantity" is optional — when given it
  * must match the shares held, otherwise the held count is taken from the ledger.
  * Trade times on DNB contract notes are Oslo local time; trades without a time get 12:00 Oslo.
+ *   { "type": "DISTRIBUTION", "instrument": {…}, "effectiveDate": "2026-11-19", "price": "13.90", "feeAmount": "…",
+ *     "feeCurrency": "USD", "fxRate": "…", "fxSource": "broker"|"estimated", "totalAmountNok": "301.28", "notes": "…" }
+ * A distribution is cash paid on every share held in that account at 12:00 Oslo on effectiveDate (e.g. a special
+ * distribution before a merger); price = gross per share, fee = tax withheld. Shares and cost stay; DNB reports
+ * the net cash as realized.
+ * A distribution may carry "quantity" when the broker paid on fewer shares than held (only the whole shares, e.g.
+ * 2 of 2.625); without it every share held is used.
+ * totalAmountNok (the contract note's "Oppgjørsbeløp", NOK, positive) is stored as the settlement amount; the
+ * ledger then uses it as the exact cost/proceeds. "settlementDate" (YYYY-MM-DD, the statement's "Rentedato") is
+ * optional on a BUY/SELL; without it the cash ledger estimates T+1 (US) / T+2.
+ *
+ * Cash (see src/lib/finance/cash.ts) — "cashTransactions": [...] in the account's file, amounts signed as on the
+ * bank statement (+ in, − out), all NOK:
+ *   { "type": "OPENING_BALANCE", "bookedDate": "2025-12-31", "amount": "1500.00", "notes": "…" }   ← first, exactly one
+ *   { "type": "DEPOSIT" | "WITHDRAWAL" | "DIVIDEND" | "INTEREST" | "FEE" | "TAX" | "ADJUSTMENT" | "OTHER",
+ *     "bookedDate": "…", "valueDate": "…" (optional, default bookedDate), "amount": "-2500", "reference": "…", "notes": "…" }
+ *   { "type": "TRANSFER_OUT", "toAccount": "ASK account", "bookedDate": "…", "valueDate": "…", "amount": "-5000", … }
+ * A transfer is written once, in the sending account's file; it creates both legs (the other account must
+ * already exist with an opening balance, so its file must sort first or already be imported).
+ * Cash from trades is never listed here: it is derived from the trades. Rows already present are skipped.
+ * "account.accountType" also updates the type of an existing account (e.g. unknown → ordinary).
+ * The file is the source of truth: re-running corrects price, fee, FX and settlement amount of trades already
+ * imported (matched by broker reference), and re-carries the cost of conversions whose old company's cost
+ * changed. Every correction is audited.
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -34,7 +58,8 @@ import { openDatabase, resolveDbPath, type Db } from "../src/lib/db/client";
 import { accounts, instruments, transactions } from "../src/lib/db/schema";
 import { applySplit, buildPositions, FRACTION_DP, fractionalPart, positionKey } from "../src/lib/finance/ledger";
 import { dec, decStr } from "../src/lib/finance/decimal";
-import { createTransaction, MutationError, toLedgerTx } from "../src/lib/services/transactions";
+import { createTransaction, MutationError, patchTransaction, toLedgerTx } from "../src/lib/services/transactions";
+import { createCashTransaction, createTransfer, ensureAccount, setAccountType } from "../src/lib/services/cash";
 import { parseArgs } from "./_args";
 
 interface SeedInstrument { name: string; ticker: string; mic: string; currency: string }
@@ -52,17 +77,33 @@ interface SeedTrade {
   feeAmount: string;
   feeCurrency: string;
   totalAmountNok?: string;
+  settlementDate?: string;
   notes: string | null;
+}
+interface SeedCash {
+  type: "OPENING_BALANCE" | "DEPOSIT" | "WITHDRAWAL" | "DIVIDEND" | "INTEREST" | "FEE" | "TAX" | "ADJUSTMENT" | "OTHER" | "TRANSFER_OUT";
+  bookedDate: string;
+  valueDate?: string;
+  amount: string;
+  toAccount?: string;
+  reference?: string;
+  source?: string;
+  notes?: string;
 }
 interface SeedCashInLieu { price: string; fxRate?: string; fxSource?: "broker" | "estimated" | "base"; notes?: string }
 interface SeedSplit { type: "SPLIT"; instrument: SeedInstrument; effectiveDate: string; to: string; from: string; notes?: string; cashInLieu?: SeedCashInLieu }
 interface SeedConversion { type: "CONVERSION"; instrument: SeedInstrument; into: SeedInstrument; effectiveDate: string; quantity: string; notes?: string }
+interface SeedDistribution {
+  type: "DISTRIBUTION"; instrument: SeedInstrument; effectiveDate: string; price: string; feeAmount: string; feeCurrency: string;
+  fxRate: string; fxSource: "broker" | "estimated"; totalAmountNok?: string; notes?: string; quantity?: string;
+}
 interface SeedBankruptcy { type: "BANKRUPTCY"; instrument: SeedInstrument; effectiveDate: string; quantity?: string; notes?: string }
 interface SeedFile {
   owner: "darius" | "rona";
   account: { name: string; broker: string | null; accountType: "ordinary" | "ASK" | "other" | "unknown"; currency?: string };
   transactions: SeedTrade[];
-  corporateActions?: (SeedSplit | SeedBankruptcy | SeedConversion)[];
+  corporateActions?: (SeedSplit | SeedBankruptcy | SeedConversion | SeedDistribution)[];
+  cashTransactions?: SeedCash[];
 }
 
 const { flags, positional } = parseArgs();
@@ -127,7 +168,6 @@ for (const file of files) {
   const rows: Row[] = [];
   for (const t of f.transactions) {
     const executedAt = osloToUtc(t.tradeDate, t.tradeTime ?? "12:00:00");
-    const total = t.totalAmountNok ? `Contract note total ${t.totalAmountNok} NOK.` : null;
     rows.push({
       sortKey: executedAt,
       instrument: t.instrument,
@@ -135,7 +175,9 @@ for (const file of files) {
       input: {
         type: t.type, executedAt, quantity: t.quantity, price: t.price, currency: t.currency,
         feeAmount: t.feeAmount, feeCurrency: t.feeCurrency, fxRate: t.fxRate, fxSource: t.fxSource,
-        brokerReference: t.brokerReference, notes: [t.notes, total].filter(Boolean).join(" ") || null,
+        settlementNok: t.totalAmountNok ? t.totalAmountNok.replace(/^-/, "") : null,
+        ...(t.settlementDate ? { settlementDate: t.settlementDate } : {}),
+        brokerReference: t.brokerReference, notes: t.notes,
       },
     });
   }
@@ -153,6 +195,21 @@ for (const file of files) {
         sortKey: executedAt, instrument: s.into, carryFrom: s.instrument,
         label: `${s.effectiveDate} CONVERT_IN ${s.quantity} ${s.into.ticker} ← ${s.instrument.ticker}`,
         input: { ...base, type: "CONVERT_IN", quantity: s.quantity, price: null, fxRate: null },
+      });
+      continue;
+    }
+    if (s.type === "DISTRIBUTION") {
+      const executedAt = osloToUtc(s.effectiveDate, "12:00:00");
+      rows.push({
+        sortKey: executedAt,
+        instrument: s.instrument,
+        label: `${s.effectiveDate} CASH_DISTRIBUTION ${s.instrument.ticker}`,
+        writeOffAll: !s.quantity, // paid on every share held unless the file says how many
+        input: {
+          type: "CASH_DISTRIBUTION", executedAt, quantity: s.quantity ?? null, price: s.price, currency: s.instrument.currency,
+          feeAmount: s.feeAmount, feeCurrency: s.feeCurrency, fxRate: s.fxRate, fxSource: s.fxSource,
+          settlementNok: s.totalAmountNok ?? null, brokerReference: null, notes: s.notes ?? null,
+        },
       });
       continue;
     }
@@ -203,8 +260,15 @@ for (const file of files) {
   }
   rows.sort((a, b) => a.sortKey.localeCompare(b.sortKey)); // stable: same-time rows keep file order
 
+  // The account may hold only cash (no trades yet), and its type may have been corrected in the file.
+  if (f.transactions.length === 0 || accountId(f)) {
+    const acc = ensureAccount(db, f.owner, { name: f.account.name, broker: f.account.broker, accountType: f.account.accountType, currency: f.account.currency });
+    if (f.account.accountType !== "unknown" && setAccountType(db, acc.id, f.account.accountType)) console.log(`  ↻ account "${f.account.name}" type set to ${f.account.accountType}`);
+  }
+
   let created = 0;
   let skipped = 0;
+  let corrected = 0;
   for (const r of rows) {
     const acc = accountId(f);
     const inst = instrumentId(r.instrument);
@@ -218,6 +282,24 @@ for (const file of files) {
       }
       r.input.price = decStr(old.costNative.dividedBy(dec(String(r.input.quantity))).toSignificantDigits(20)); // fits the 30-digit limit
       r.input.fxRate = decStr(old.costNok.dividedBy(old.costNative).toSignificantDigits(20));
+      // Already imported: re-carry the cost (the old company's cost may have been corrected since).
+      const existing = acc && inst
+        ? db.select().from(transactions).where(and(eq(transactions.accountId, acc), eq(transactions.instrumentId, inst), eq(transactions.type, "CONVERT_IN"), eq(transactions.executedAt, r.sortKey))).all()
+        : [];
+      if (existing.length === 1) {
+        try {
+          if (patchTransaction(db, existing[0]!.id, { price: String(r.input.price), fxRate: String(r.input.fxRate) }).length) {
+            corrected++;
+            console.log(`  ↻ ${r.label}: carried cost updated`);
+          }
+        } catch (e) {
+          failed = true;
+          console.error(`  ✗ ${r.label}: ${e instanceof Error ? e.message : String(e)}`);
+          break;
+        }
+        skipped++;
+        continue;
+      }
     }
     if (r.fractionAfter) {
       // The split row is at the same time, so positionBefore() still sees the pre-split count.
@@ -250,6 +332,28 @@ for (const file of files) {
     } catch (e) {
       if (e instanceof MutationError && e.code === "DUPLICATE_WARNING") {
         skipped++;
+        // Bring a trade imported earlier in line with the file (matched by broker reference).
+        const ref = r.input.brokerReference as string | null;
+        if (acc && ref && (r.input.type === "BUY" || r.input.type === "SELL")) {
+          const existing = db.select().from(transactions).where(and(eq(transactions.accountId, acc), eq(transactions.brokerReference, ref))).all();
+          if (existing.length === 1) {
+            try {
+              const changed = patchTransaction(db, existing[0]!.id, {
+                price: String(r.input.price), feeAmount: String(r.input.feeAmount), fxRate: String(r.input.fxRate),
+                settlementNok: (r.input.settlementNok as string | null | undefined) ?? null,
+                ...(r.input.settlementDate ? { settlementDate: r.input.settlementDate as string } : {}),
+              });
+              if (changed.length) {
+                corrected++;
+                if (process.env.SEED_VERBOSE || !changed.every((c) => c === "settlementNok" || c === "settlementDate")) console.log(`  ↻ ${r.label}: ${changed.join(", ")} corrected`);
+              }
+            } catch (e2) {
+              failed = true;
+              console.error(`  ✗ ${r.label}: ${e2 instanceof Error ? e2.message : String(e2)}`);
+              break;
+            }
+          }
+        }
         continue;
       }
       failed = true;
@@ -257,7 +361,33 @@ for (const file of files) {
       break;
     }
   }
-  console.log(`${path.basename(file)} (${f.owner}): ${created} created, ${skipped} already present, ${rows.length} rows in file`);
+  console.log(`${path.basename(file)} (${f.owner}): ${created} created, ${skipped} already present${corrected ? ` (${corrected} corrected)` : ""}, ${rows.length} rows in file`);
+
+  // Cash movements: opening balance first, then by date (file order within a day).
+  const cashRows = [...(f.cashTransactions ?? [])].sort((a, b) => (a.type === "OPENING_BALANCE" ? -1 : b.type === "OPENING_BALANCE" ? 1 : a.bookedDate.localeCompare(b.bookedDate)));
+  let cashCreated = 0, cashSkipped = 0;
+  const acc = !failed ? accountId(f) : undefined;
+  for (const c of failed ? [] : cashRows) {
+    const label = `${c.bookedDate} ${c.type} ${c.amount}`;
+    try {
+      if (!acc) throw new Error(`account "${f.account.name}" does not exist`);
+      const common = { profileId: f.owner, bookedDate: c.bookedDate, valueDate: c.valueDate, reference: c.reference ?? null, source: c.source ?? null, notes: c.notes ?? null };
+      if (c.type === "TRANSFER_OUT") {
+        const to = c.toAccount ? db.select().from(accounts).where(eq(accounts.name, c.toAccount)).all() : [];
+        if (to.length !== 1) throw new Error(`"toAccount" must name exactly one existing account (got ${JSON.stringify(c.toAccount)})`);
+        createTransfer(db, { ...common, fromAccountId: acc, toAccountId: to[0]!.id, amount: c.amount.replace(/^-/, "") });
+      } else {
+        createCashTransaction(db, { ...common, accountId: acc, type: c.type, amount: c.amount });
+      }
+      cashCreated++;
+    } catch (e) {
+      if (e instanceof MutationError && e.code === "DUPLICATE_WARNING") { cashSkipped++; continue; }
+      failed = true;
+      console.error(`  ✗ cash ${label}: ${e instanceof Error ? e.message : String(e)}`);
+      break;
+    }
+  }
+  if (cashRows.length) console.log(`  cash: ${cashCreated} created, ${cashSkipped} already present, ${cashRows.length} rows in file`);
 }
 
 db.$client.close();

@@ -17,11 +17,13 @@ export default async function Home() {
     const db = getDb();
     const now = new Date();
     const snap = loadLedger(db);
-    views = {
-      darius: buildDashboard(db, "darius", now, snap),
-      rona: buildDashboard(db, "rona", now, snap),
-      family: buildDashboard(db, "family", now, snap),
+    const scopeViews = (scope: Scope) => {
+      const all = buildDashboard(db, scope, now, snap);
+      // A per-account view only when the portfolio has more than one account.
+      const byAccount = all.accountOptions.length > 1 ? Object.fromEntries(all.accountOptions.map((a) => [a.id, buildDashboard(db, scope, now, snap, a.id)])) : {};
+      return { all, byAccount };
     };
+    views = { darius: scopeViews("darius"), rona: scopeViews("rona"), family: scopeViews("family") };
     lastUpdated = lastResearchRunAt(db);
   } catch (e) {
     console.error(e);

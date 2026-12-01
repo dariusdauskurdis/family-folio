@@ -1,9 +1,9 @@
 import { notFound } from "next/navigation";
-import { AllocationLegend, Donut } from "@/components/charts/Donut";
 import { StaticLineChart } from "@/components/charts/StaticLineChart";
 import { AutoPrint } from "@/components/AutoPrint";
 import { getDb } from "@/lib/db/client";
 import { buildDashboard, loadLedger, transactionViews } from "@/lib/services/dashboard-data";
+import { chartSeries } from "@/lib/finance/history";
 import { actionBadgeClass, fmtDate, fmtDateTime, gainClass, money, nok, pct, qty, QUOTE_STATUS_LABEL, splitLabel } from "@/lib/format";
 import { scopeSchema } from "@/lib/validation";
 import { reportCss } from "./report-css";
@@ -23,15 +23,21 @@ export default async function ReportPage({ params, searchParams }: { params: Pro
   const db = getDb();
   const now = new Date();
   const snap = loadLedger(db);
-  const v = buildDashboard(db, scope, now, snap);
-  const txs = opts.transactions ? transactionViews(db, snap, scope) : [];
+  const accountParam = typeof sp.account === "string" ? sp.account : null;
+  const v = buildDashboard(db, scope, now, snap, accountParam);
+  const txs = opts.transactions ? transactionViews(db, snap, scope, undefined, v.accountId) : [];
+  const c = v.cash;
+  const t = v.totals;
   const m = v.metrics;
   const H = (s: string) => (opts.hideAmounts ? "•••" : s);
   const active = v.positions.filter((p) => p.active);
   const closed = v.positions.filter((p) => !p.active);
   const a = v.briefing.analysis;
   const upcoming = v.events.filter((e) => !e.isPast);
-  const chartPoints = v.history.points.map((p) => ({ date: p.date, value: p.valueNok ?? p.partialNok, partial: p.valueNok === null }));
+  // Same series as the dashboard chart: last 12 months, only days on which every holding is valued.
+  const series = chartSeries(v.history.points, v.generatedAt.slice(0, 10), 366);
+  const chartPoints = series.points.map((p) => ({ date: p.date, value: p.valueNok }));
+  const allocMax = Math.max(...v.allocation.slices.map((s) => Number(s.pct)), 0);
   const hasAiView = active.some((p) => p.recommendation);
   const pricesDay = m.latestQuoteAt ? fmtDate(m.latestQuoteAt) : null;
   const ownerName = scope === "family" ? "Family" : scope === "darius" ? "Darius" : "Rona";
@@ -51,11 +57,24 @@ export default async function ReportPage({ params, searchParams }: { params: Pro
     for (const e of upcoming) sourceList.set(e.sourceUrl, `${e.ticker ?? "Macro"} event: ${e.title}`);
     for (const s of a?.sources ?? []) sourceList.set(s.url, `${s.publisher ?? "Source"}: ${s.title ?? s.url}`);
   }
+  const txTypes = new Set(snap.ledger.filter((x) => v.accounts.some((a) => a.id === x.accountId)).map((x) => x.type));
+  const handled = [
+    txTypes.has("SPLIT") && "splits and reverse splits",
+    (txTypes.has("CONVERT_IN") || txTypes.has("CONVERT_OUT")) && "share exchanges in mergers",
+    txTypes.has("CASH_DISTRIBUTION") && "cash distributions",
+    txTypes.has("CASH_IN_LIEU") && "fractional-share payouts",
+    txTypes.has("BANKRUPTCY") && "bankruptcy write-offs",
+  ].filter(Boolean);
   const limitations = [
     "Values use the latest imported quotes and FX rates; they are not live prices.",
     "Cost basis uses the moving weighted-average method incl. fees at execution FX. This is not necessarily the Norwegian tax cost basis; no tax is calculated.",
-    "Dividends, splits and cash flows are not yet tracked, so this is not a total-return report.",
-    "The value chart shows market value (buys and sells change it), not investment return.",
+    ...(handled.length ? [`Corporate actions processed: ${handled.join(", ")}.`] : []),
+    c.trackedFrom
+      ? `Cash is tracked from a verified opening balance on ${fmtDate(c.trackedFrom)}${c.untrackedAccounts.length ? `, except ${c.untrackedAccounts.join(", ")} (cash unknown, not counted as zero)` : ""}. Earlier trades count for holdings and cost but not for cash.`
+      : "Cash is not tracked for these accounts (no opening balance), so total value covers securities only.",
+    "Combined P/L is realized + unrealized P/L on shares. Ordinary dividends and interest are listed with the cash and are not included; this is not a time-weighted or lifetime return.",
+    "The value chart shows the market value of the shares (buys and sells change it), not total value or investment return.",
+    ...c.warnings,
     ...(m.unpricedTickers.length ? [`Partial valuation: ${m.unpricedTickers.join(", ")} lack a valid quote or FX rate and are excluded from value and allocation.`] : []),
     ...(m.staleTickers.length ? [`Stale data: ${m.staleTickers.join(", ")}.`] : []),
     ...(a?.stale ? [`The investment briefing is stale: ${a.staleReasons.join(" ")}`] : []),
@@ -72,35 +91,78 @@ export default async function ReportPage({ params, searchParams }: { params: Pro
           <span>Generated {fmtDateTime(v.generatedAt)}</span>
           <span>Prices as of {m.latestQuoteAt ? fmtDateTime(m.latestQuoteAt) : "—"}</span>
           <span>Base currency NOK</span>
+          <span>{v.accountName ? `Account: ${v.accountName}` : `Accounts: ${v.accounts.length ? v.accounts.map((a) => a.name).join(", ") : "none"}`}</span>
           <span>{m.pricedCount} of {m.activeCount} holdings priced</span>
           {opts.hideAmounts && <span>Amounts hidden</span>}
         </p>
       </header>
 
       <section className="r-metrics">
-        <div><small>Portfolio value</small><b>{m.pricedCount ? H(nok(m.valueNok)) : "—"}</b><span>{m.unpricedTickers.length ? `${m.unpricedTickers.length} holdings without price` : "All holdings priced"}</span></div>
+        <div><small>Total value</small><b>{t.totalNok !== null ? H(nok(t.totalNok)) : "—"}</b><span>{t.totalNok === null ? "Cash not tracked" : t.complete ? "Securities + cash + pending" : "Partial (see limitations)"}</span></div>
+        <div><small>Securities value</small><b>{m.pricedCount ? H(nok(m.valueNok)) : "—"}</b><span>{m.unpricedTickers.length ? `${m.unpricedTickers.length} holdings without price` : "All holdings priced"}</span></div>
+        <div><small>Cash (settled)</small><b>{c.settledNok !== null ? H(nok(c.settledNok)) : "—"}</b><span>{c.trackedFrom ? `Tracked since ${fmtDate(c.trackedFrom)}` : "Not tracked"}</span></div>
+        <div><small>Pending settlements</small><b>{c.pendingNok !== null ? H(nok(c.pendingNok, { signed: true })) : "—"}</b><span>{c.pending.length ? `${c.pending.length} item(s) settling by ${fmtDate(c.pending.at(-1)!.valueDate)}` : "Nothing pending"}</span></div>
         <div><small>Open cost basis</small><b>{H(nok(m.openCostNok))}</b><span>Weighted average incl. fees</span></div>
         <div><small>Unrealized return</small><b className={gainClass(m.unrealizedNok)}>{m.pricedCount ? H(nok(m.unrealizedNok, { signed: true })) : "—"}</b><span className={gainClass(m.unrealizedNok)}>{pct(m.unrealizedPct, { signed: true })}</span></div>
         <div><small>Realized P/L</small><b className={gainClass(m.realizedNok)}>{H(nok(m.realizedNok, { signed: true }))}</b><span>{m.activeCount} active companies</span></div>
+        <div><small>Combined P/L</small><b className={gainClass(m.totalReturnNok)}>{m.pricedCount ? H(nok(m.totalReturnNok, { signed: true })) : "—"}</b><span>Realized + unrealized</span></div>
       </section>
 
+      {v.accounts.length > 0 && (
+        <section className="r-card r-keep">
+          <h2>Accounts</h2>
+          <table className="r-table r-compact">
+            <thead><tr><th>Account</th><th className="num">Securities</th><th className="num">Cash</th><th className="num">Pending</th><th className="num">Total</th></tr></thead>
+            <tbody>
+              {v.accounts.map((a) => (
+                <tr key={a.id}>
+                  <td><b>{a.name}</b><span className="r-sub">{a.ownerName}{a.cashTrackedFrom ? ` · cash since ${fmtDate(a.cashTrackedFrom)}` : " · cash not tracked"}</span></td>
+                  <td className="num">{H(nok(a.securitiesNok))}{!a.securitiesComplete && " (partial)"}</td>
+                  <td className="num">{a.cashTracked ? H(nok(a.settledCashNok)) : "—"}</td>
+                  <td className="num">{a.cashTracked && Number(a.pendingCashNok) ? H(nok(a.pendingCashNok, { signed: true })) : "—"}</td>
+                  <td className="num"><b>{a.totalNok !== null ? H(nok(a.totalNok)) : "—"}</b></td>
+                </tr>
+              ))}
+              {v.accounts.length > 1 && (
+                <tr className="total"><td>Total</td><td className="num">{H(nok(t.securitiesNok))}</td><td className="num">{c.settledNok !== null ? H(nok(c.settledNok)) : "—"}</td><td className="num">{Number(c.pendingNok) ? H(nok(c.pendingNok, { signed: true })) : "—"}</td><td className="num">{t.totalNok !== null ? H(nok(t.totalNok)) : "—"}</td></tr>
+              )}
+            </tbody>
+          </table>
+          {c.breakdown && (
+            <p className="r-caption">
+              Since {fmtDate(c.trackedFrom)}: {[
+                ["dividends", c.breakdown.dividendsNok], ["cash distributions", c.breakdown.distributionsNok], ["interest", c.breakdown.interestNok], ["fees", c.breakdown.feesNok],
+                ["tax paid", c.breakdown.taxNok], ["deposits", c.breakdown.depositsNok], ["withdrawals", c.breakdown.withdrawalsNok], ["transfers in", c.breakdown.transfersInNok],
+                ["transfers out", c.breakdown.transfersOutNok], ["corrections", c.breakdown.adjustmentsNok], ["unclassified", c.breakdown.unclassifiedNok],
+              ].filter(([, x]) => Number(x) !== 0).map(([l, x]) => `${l} ${H(nok(x, { signed: true }))}`).join(" · ")}.
+            </p>
+          )}
+        </section>
+      )}
+
       <section className="r-card r-keep">
-        <h2>Portfolio value</h2>
-        {chartPoints.some((p) => p.value !== null) ? (
+        <h2>Securities value</h2>
+        {chartPoints.length >= 2 ? (
           opts.hideAmounts ? <StaticLineChart points={chartPoints} height={190} formatValue={() => ""} /> : <StaticLineChart points={chartPoints} height={190} />
         ) : (
-          <p className="muted">No price history imported.</p>
+          <p className="muted">No fully priced days in the last 12 months.</p>
         )}
-        <p className="r-caption">Market value from daily closes in NOK — not investment return.{v.history.gapDays ? ` Dashed line: partial value on ${v.history.gapDays} day(s) with missing price/FX data.` : ""}</p>
+        <p className="r-caption">Last 12 months · market value on days with a price for every holding · NOK · buys and sells change value (not investment return).{series.carried.length ? ` ${series.carried.join(", ")} (under 0.5 % of value) at last known price.` : ""}</p>
       </section>
 
       <section className="r-card r-keep r-alloc">
         <h2>Allocation</h2>
         {v.allocation.slices.length ? (
-          <div className="r-alloc-body">
-            <Donut slices={v.allocation.slices} centerValue={m.activeCount} size={120} />
-            <AllocationLegend slices={v.allocation.slices} />
-          </div>
+          <ul className="r-alloc-list">
+            {v.allocation.slices.map((s) => (
+              <li key={s.instrumentId}>
+                <b className="r-alloc-ticker">{s.ticker}</b>
+                <span className="r-alloc-bar"><span style={{ width: `${allocMax > 0 ? (Number(s.pct) / allocMax) * 100 : 0}%` }} /></span>
+                <b className="r-alloc-pct">{pct(s.pct, { digits: 3 })}</b>
+                <span className="muted r-alloc-nok">{H(nok(s.valueNok))}</span>
+              </li>
+            ))}
+          </ul>
         ) : (
           <p className="muted">{m.activeCount ? "No prices available." : "No active investments."}</p>
         )}
@@ -218,7 +280,7 @@ export default async function ReportPage({ params, searchParams }: { params: Pro
               ) : (
                 <tr key={r.t.id}>
                   <td>{fmtDate(r.t.executedAt)}</td>{scope === "family" && <td>{r.t.ownerName}</td>}<td>{r.t.accountName}</td><td><b>{r.t.ticker}</b></td>
-                  <td><span className={r.t.type === "BUY" ? "r-buy" : r.t.type === "SELL" || r.t.type === "BANKRUPTCY" || r.t.type === "CASH_IN_LIEU" ? "r-sell" : "muted"}>{r.t.type === "CASH_IN_LIEU" ? "FRACTION PAID" : r.t.type}</span></td>
+                  <td><span className={r.t.type === "BUY" ? "r-buy" : r.t.type === "SELL" || r.t.type === "BANKRUPTCY" || r.t.type === "CASH_IN_LIEU" || r.t.type === "CASH_DISTRIBUTION" ? "r-sell" : "muted"}>{r.t.type === "CASH_IN_LIEU" ? "FRACTION PAID" : r.t.type === "CASH_DISTRIBUTION" ? "CASH PAID" : r.t.type}</span></td>
                   {r.t.type === "SPLIT" ? (
                     <><td className="num">{splitLabel(r.t)}</td><td className="num">—</td><td className="num">—</td><td className="num">—</td></>
                   ) : r.t.type === "CASH_IN_LIEU" ? (
@@ -231,6 +293,25 @@ export default async function ReportPage({ params, searchParams }: { params: Pro
                 </tr>
               ))}
               {txs.length === 0 && <tr><td colSpan={txCols} className="muted">No transactions.</td></tr>}
+            </tbody>
+          </table>
+        </section>
+      )}
+
+      {opts.transactions && c.flows.length > 0 && (
+        <section className="r-section r-break">
+          <h2>Cash movements <small>{c.flows.length} movements since {fmtDate(c.trackedFrom)}, newest first</small></h2>
+          <table className="r-table r-compact">
+            <thead><tr><th>Date</th>{v.accounts.length > 1 && <th>Account</th>}<th>Movement</th><th>Value date</th><th className="num">Amount (NOK)</th></tr></thead>
+            <tbody>
+              {c.flows.map((f) => (
+                <tr key={`${f.id}-${f.accountId}`}>
+                  <td>{fmtDate(f.bookedDate)}</td>{v.accounts.length > 1 && <td>{f.accountName}</td>}
+                  <td>{f.label}{f.internal ? " · between own accounts" : ""}{f.pending ? " · pending" : ""}</td>
+                  <td>{fmtDate(f.valueDate)}{f.estimatedDate ? " (est.)" : ""}</td>
+                  <td className={`num ${gainClass(f.amountNok)}`}>{H(nok(f.amountNok, { signed: true }))}</td>
+                </tr>
+              ))}
             </tbody>
           </table>
         </section>

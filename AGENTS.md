@@ -87,6 +87,15 @@ ledger must stay valid and the old row is kept in `transaction_audit`. If the ro
 file, remove or replace it there too, or the next `seed:household` run adds it back. Editing a
 transaction in place is not supported by any script; if asked, explain and ask before building one.
 
+Cash (deposits, withdrawals, transfers between own accounts, dividends, interest, fees, tax payments) goes in the
+account file's `cashTransactions[]` with the statement's signed NOK amount, `bookedDate` ("Dato") and `valueDate`
+("Rentedato"); the account needs exactly one `OPENING_BALANCE` first. Never list trades there — their cash is derived
+from the trades. A transfer is written once, as `TRANSFER_OUT` with `toAccount`, in the sending account's file.
+Format: top of `scripts/seed-household.ts`. Never invent a balance; an unidentified line is `OTHER` with a note.
+
+Renaming an account (only when the owner asks): `npm run account:rename -- --profile=<owner> --from="Old" --to="New" --dry-run`,
+then without `--dry-run`, and change `account.name` / `toAccount` in the seed files to match.
+
 Fractional shares paid out in cash after a reverse split: add `"cashInLieu": { "price": "0" }` to the
 SPLIT in the seed file (use the real cash per share if the owner gives it); it writes a CASH_IN_LIEU.
 

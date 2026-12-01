@@ -35,6 +35,13 @@ html, body { background: #fff !important; }
 .r-metrics span { display: block; font-size: 8.5px; color: #65738a; }
 
 /* Allocation: donut left, legend in columns */
+.r-alloc-list { list-style: none; margin: 0; padding: 0; columns: 2; column-gap: 28px; }
+.r-alloc-list li { display: flex; align-items: center; gap: 8px; margin: 0 0 5px; font-size: 9.5px; break-inside: avoid; }
+.r-alloc-ticker { width: 44px; flex-shrink: 0; }
+.r-alloc-bar { flex: 1; height: 5px; background: #edf1f6; border-radius: 3px; overflow: hidden; }
+.r-alloc-bar span { display: block; height: 100%; background: #4d86b9; border-radius: 3px; }
+.r-alloc-pct { width: 52px; text-align: right; flex-shrink: 0; }
+.r-alloc-nok { width: 70px; text-align: right; flex-shrink: 0; }
 .r-alloc-body { display: flex; align-items: center; gap: 18px; }
 .r-alloc-body svg { width: 120px; height: 120px; flex-shrink: 0; }
 .r-alloc .legend { flex: 1; list-style: none; margin: 0; padding: 0; columns: 3; column-gap: 18px; }

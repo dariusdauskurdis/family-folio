@@ -81,12 +81,14 @@ export function YearlyReturns({ view }: { view: DashboardView }) {
   const sumOf = (pick: (y: YearRow) => string) => (year ? num(pick(year)) ?? 0 : years.reduce((s, y) => s + (num(pick(y)) ?? 0), 0));
   const writeOff = sumOf((y) => y.writeOffNok);
   const fraction = sumOf((y) => y.fractionNok);
-  // Fractional shares are not part of realized (broker method); only sales and bankruptcies are.
-  const fromSales = (num(realized) ?? 0) - writeOff;
+  const distribution = sumOf((y) => y.distributionNok);
+  // Fractional shares are not part of realized (broker method); sales, bankruptcies and cash distributions are.
+  const fromSales = (num(realized) ?? 0) - writeOff - distribution;
   const signed = (v: number) => nok(String(v), { signed: true });
   const realizedParts = [
     `${sells} sell${sells === 1 ? "" : "s"} ${signed(fromSales)}`,
     writeOff !== 0 ? `bankruptcies ${signed(writeOff)}` : null,
+    distribution !== 0 ? `cash distributions ${signed(distribution)}` : null,
   ].filter(Boolean).join(" · ");
   const unrealRow = year ?? current;
 
@@ -118,7 +120,7 @@ export function YearlyReturns({ view }: { view: DashboardView }) {
       label: year ? `Realized P/L ${year.year}` : "Realized P/L · all years",
       value: <Signed v={realized} />,
       sub: [
-        writeOff !== 0 ? realizedParts : `${sells} sell${sells === 1 ? "" : "s"} · weighted-average cost`,
+        writeOff !== 0 || distribution !== 0 ? realizedParts : `${sells} sell${sells === 1 ? "" : "s"} · weighted-average cost`,
         fraction !== 0 ? `fractional shares removed: cost ${signed(fraction)} (not realized)` : null,
       ].filter(Boolean).join(" · "),
       title: "Like DNB: fractional shares left after reverse splits are removed with their cost, without booking a realized loss. Only cash received for them counts as realized.",
