@@ -5,15 +5,11 @@ import type { Views } from "@/lib/types";
 import { fmtDateTime } from "@/lib/format";
 import type { Scope } from "@/lib/validation";
 import { Metrics } from "./Metrics";
-import { ValueChart } from "./ValueChart";
-import { AllocationCard } from "./AllocationCard";
 import { PortfolioTable, type Filter } from "./PortfolioTable";
-import { YearlyReturns } from "./YearlyReturns";
-import { AccountsCard } from "./AccountsCard";
 import { Briefing } from "./Briefing";
 import { NewsCard, EventsCard } from "./NewsEvents";
 import { DetailModal } from "./DetailModal";
-import { ExportModal } from "./ExportModal";
+import { ExportButtons } from "./ExportButtons";
 
 const SCOPES: { id: Scope; label: string }[] = [
   { id: "darius", label: "Darius" },
@@ -35,7 +31,6 @@ export function Dashboard({ views, lastUpdated, initialScope }: { views: Views; 
   const [scope, setScope] = useState<Scope>(initialScope);
   const [filter, setFilter] = useState<Filter>("Active");
   const [detailId, setDetailId] = useState<string | null>(null);
-  const [exportOpen, setExportOpen] = useState(false);
   // Selected account per portfolio; "" = all accounts.
   const [accountByScope, setAccountByScope] = useState<Partial<Record<Scope, string>>>({});
 
@@ -61,10 +56,7 @@ export function Dashboard({ views, lastUpdated, initialScope }: { views: Views; 
   const accountId = accountByScope[scope] ?? "";
   const view = (accountId && sv.byAccount[accountId]) || sv.all;
   const options = sv.all.accountOptions;
-  const name = SCOPES.find((s) => s.id === scope)!.label;
-  const viewKey = `${scope}:${view.accountId ?? "all"}`;
   const closeDetail = useCallback(() => setDetailId(null), []);
-  const closeExport = useCallback(() => setExportOpen(false), []);
 
   return (
     <main className="main">
@@ -95,7 +87,7 @@ export function Dashboard({ views, lastUpdated, initialScope }: { views: Views; 
           </p>
         </div>
         <div className="actions">
-          <button type="button" onClick={() => setExportOpen(true)} data-testid="export-button">↓ Export PDF</button>
+          <ExportButtons scope={scope} accountId={view.accountId} />
         </div>
       </div>
 
@@ -105,14 +97,7 @@ export function Dashboard({ views, lastUpdated, initialScope }: { views: Views; 
 
       <Metrics view={view} />
 
-      <section className="grid middle">
-        <ValueChart view={view} />
-        <AllocationCard view={view} />
-      </section>
-
       <PortfolioTable view={view} filter={filter} onFilter={setFilter} onOpen={setDetailId} />
-      <AccountsCard key={`acc-${viewKey}`} view={view} />
-      <YearlyReturns key={viewKey} view={view} />
       <Briefing view={view} />
 
       <section className="grid lower">
@@ -121,7 +106,6 @@ export function Dashboard({ views, lastUpdated, initialScope }: { views: Views; 
       </section>
 
       <DetailModal instrumentId={detailId} scope={scope} onClose={closeDetail} />
-      <ExportModal open={exportOpen} onClose={closeExport} scope={scope} name={name} accountId={view.accountId} accountName={view.accountName} />
     </main>
   );
 }

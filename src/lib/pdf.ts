@@ -1,7 +1,5 @@
 import "server-only";
 
-export const REPORT_OPTIONS = ["transactions", "realized", "sources", "hideAmounts"] as const;
-
 /** Renders the dedicated print route to an A4 PDF with Playwright's Chromium. */
 export async function renderReportPdf(origin: string, scope: string, query: URLSearchParams): Promise<Buffer> {
   const { chromium } = await import("playwright");

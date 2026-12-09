@@ -75,7 +75,7 @@ partial coverage is disclosed.
 ## Using the dashboard
 
 **Portfolio selector.** Darius, Rona or Family. The choice is remembered in this browser. Every
-section — metrics, chart, allocation, table, briefing, news and events — follows the selection.
+section — metrics, portfolio table (with allocation), briefing, news and events — follows the selection.
 The dashboard is **view-only**: there are no add, edit or delete controls anywhere.
 
 **Adding transactions**: give the trades (contract notes or details) to the coding agent. It
@@ -136,17 +136,22 @@ Then refresh the page.
 If the agent has no web access it must say so and stop — it may not invent a successful update.
 When your computer is off nothing updates; the dashboard always shows the last import time.
 
-## PDF reports
+## PDF and Excel exports
 
-*Export … PDF* creates an A4 report for the **current portfolio only**: summary metrics, value
-chart, allocation, holdings, investment briefing, related news and upcoming events, plus coverage
-and limitations. Options: transaction history, realized P/L, source appendix (clickable links) and
-*Hide sensitive amounts*. Files are named like `familyfolio-rona-2026-11-27.pdf`, downloaded to
-your computer and never sent anywhere.
+Both buttons download straight away (no options) for the **current portfolio and account only**.
+Files are named like `familyfolio-rona-2026-11-27.pdf` / `.xlsx`, downloaded to your computer and
+never sent anywhere.
 
-PDFs are rendered by Playwright's Chromium from the dedicated print route `/report/<scope>`.
-If Chromium is not installed (`npx playwright install chromium`), use *Preview* / the fallback link
-and your browser's *Save as PDF*.
+- **↓ Export PDF** — an A4 report with what the dashboard shows: summary metrics, portfolio table
+  with allocation, investment briefing, related news and upcoming events, realized P/L for sold and
+  written-off companies, the full transaction history, coverage and limitations, and a source
+  appendix with clickable links. Rendered by Playwright's Chromium from the print route
+  `/report/<scope>`; if Chromium is not installed (`npx playwright install chromium`), the error
+  message links to the print view so you can use your browser's *Save as PDF*.
+- **↓ Export Excel** — a workbook with two sheets: **Portfolio** (every company ever held, with
+  shares, costs, prices, value, allocation, unrealized and realized P/L, AI view and a total row) and
+  **Transactions** (every trade, newest first). Numbers and dates are real cell values, so you can
+  sort, filter and calculate with them.
 
 ## Backups and restore
 
@@ -179,8 +184,8 @@ arithmetic (decimal.js; amounts stored as decimal text). Rounding happens only f
 - **Value** = shares × latest valid quote × latest NOK rate. **Unrealized** = value − open NOK cost;
   % = unrealized / open cost of priced holdings.
 - **Family** sums already-calculated account positions; costs are never pooled before sales.
-- **Allocation** = value / total *known* active value; incomplete coverage is labelled. *Incl. cash*
-  mode divides by securities + cash and adds a Cash row — only when every selected account's cash is known.
+- **Allocation** (two sortable columns in the portfolio table: bar and %) = value / total *known*
+  active value; cash is not included. Incomplete coverage is labelled below the table.
 
 **Cash and total value** (`src/lib/finance/cash.ts`):
 
@@ -198,20 +203,13 @@ arithmetic (decimal.js; amounts stored as decimal text). Rounding happens only f
 - A **transfer** between own accounts is two linked rows (same `transfer_id`); inside a selection
   containing both accounts it cancels out, so wealth and P/L are unchanged.
 - **Combined P/L** = realized + unrealized on shares (incl. cash distributions). Dividends and
-  interest are listed separately under *Accounts & cash*; this is not a time-weighted return.
-- The **account selector** limits holdings, metrics, allocation, chart, yearly returns, cash and the
-  PDF to one account.
+  interest are not included; this is not a time-weighted return.
+- The **account selector** limits holdings, metrics, allocation, cash and the PDF and Excel exports
+  to one account.
 
 Worked example (also a unit test): buy 10 @ USD 100, fee USD 5, FX 10 → cost NOK 10,050. Sell 4 @
 USD 120, fee USD 2, FX 11 → proceeds NOK 5,258, removed cost NOK 4,020, realized NOK 1,238.
 Remaining 6 shares cost NOK 6,030; at USD 130 and FX 11 → value NOK 8,580, unrealized NOK 2,550.
-
-**Value chart** conventions: holdings are reconstructed from transactions as of each date (UTC
-execution date); points exist only on dates with at least one imported raw daily close; a holding
-whose exchange did not trade that day uses its last close up to 4 calendar days old; FX uses the
-last rate up to 4 days old. If a holding cannot be valued the main line has a gap; the value of the
-priced holdings is drawn as a separate **dashed, labelled "partial" line**. Nothing is interpolated.
-The chart shows **market value**, not investment return — buys and sells change it.
 
 ## Privacy and security
 
@@ -233,7 +231,7 @@ src/
     report/[scope]/       print/PDF template
     api/                  instruments (read-only detail), reports/[scope]/pdf
   proxy.ts                loopback host + same-origin guard
-  components/             dashboard UI (client), charts (Recharts + static SVG), modal
+  components/             dashboard UI (client), modal
   lib/
     db/                   Drizzle schema + better-sqlite3 client (WAL, FKs, migrations)
     finance/              ledger, valuation, history — pure, unit-tested
@@ -248,7 +246,7 @@ tests/unit, tests/e2e     Vitest and Playwright
 ```
 
 Stack: Next.js 16 (App Router, TypeScript strict), React 19, Tailwind CSS 4, SQLite via
-better-sqlite3 + Drizzle ORM, Zod 4, decimal.js, Recharts, Vitest, Playwright.
+better-sqlite3 + Drizzle ORM, Zod 4, decimal.js, Vitest, Playwright.
 SQLite is the single source of truth; JSON is only an interchange/backup format.
 
 ## Commands
@@ -285,9 +283,8 @@ rejected research imports, cross-origin rejection, PDF scope/links/filename, and
 - **No live data.** Prices are as fresh as the last research import; there is no built-in provider
   adapter yet (`src/lib/research/` is the place to add one).
 - **Cash is NOK only** and starts at each account's opening balance; there is no data-entry UI (cash
-  movements come from the seed files). No time- or money-weighted return is shown yet, and the value
-  chart shows securities only (no historical total value). Split-adjusted price series are stored but
-  not used for charts.
+  movements come from the seed files). No time- or money-weighted return is shown yet. Imported daily price
+  series are stored but not currently shown.
 - **Ordinary dividends** are recorded as cash (`DIVIDEND`), not linked to a company, and not included
   in Combined P/L. Exchange holidays are not known when estimating settlement dates.
 - **Bankruptcies** are recorded as a `BANKRUPTCY` corporate action in the seed file: every share

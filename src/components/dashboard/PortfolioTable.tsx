@@ -2,7 +2,7 @@
 
 import { useMemo } from "react";
 import type { DashboardView, PositionView } from "@/lib/services/dashboard-data";
-import { actionBadgeClass, arrow, fmtDate, fmtDateTime, FX_STATUS_LABEL, gainClass, money, nok, pct, qty, QUOTE_STATUS_LABEL } from "@/lib/format";
+import { fmtDateTime, FX_STATUS_LABEL, money, nok, pct, qty, QUOTE_STATUS_LABEL } from "@/lib/format";
 import { n, type SortColumn, useSort } from "./useSort";
 
 export type Filter = "All" | "Active" | "Inactive" | "Bankrupt";
@@ -13,19 +13,6 @@ const FILTERS: { key: Filter; label: string; title: string }[] = [
   { key: "Bankrupt", label: "Bankrupt", title: "Companies that went bankrupt while you held them — the shares were written off" },
   { key: "All", label: "All", title: "Every company you have ever held" },
 ];
-
-export function AiView({ p }: { p: PositionView }) {
-  if (p.bankruptAt) return <span className="badge sell" title={`Bankrupt — shares written off on ${fmtDate(p.bankruptAt)}`}>BANKRUPT</span>;
-  if (p.convertedAt) return <span className="badge neutral" title={`Converted into another company's shares on ${fmtDate(p.convertedAt)}`}>CONVERTED</span>;
-  if (!p.active) return <span className="badge muted">CLOSED</span>;
-  const r = p.recommendation;
-  if (!r) return <span className="muted" title="No analysis imported for this portfolio">—</span>;
-  return (
-    <span className={actionBadgeClass(r.action)} title={`${r.rationale}${r.stale ? " (stale: transactions changed since this view)" : ""}`} style={r.stale ? { opacity: 0.6 } : undefined}>
-      {r.action}{r.stale ? " · STALE" : ""}
-    </span>
-  );
-}
 
 export function PriceCell({ p }: { p: PositionView }) {
   if (!("price" in p.quote)) {
@@ -58,19 +45,25 @@ function perShareNok(total: string | null, p: PositionView): number | null {
   return p.active && q && t !== null ? t / q : null;
 }
 
-const COLUMNS: SortColumn<PositionView>[] = [
+/** Share of the known securities value (cash not included); null when not held or not priced. */
+type AllocationShare = (p: PositionView) => number | null;
+
+const columns = (share: AllocationShare): SortColumn<PositionView>[] => [
   { key: "company", label: "Company", value: (p) => p.instrument.ticker },
   { key: "shares", label: "Shares", value: (p) => n(p.quantity) },
   { key: "avg", label: "Avg. cost", value: (p) => perShareNok(p.costNok, p), title: "Sorted by average cost per share in NOK" },
   { key: "price", label: "Current price", value: (p) => perShareNok(p.valueNok, p), title: "Sorted by price per share in NOK" },
   { key: "value", label: "Value (NOK)", value: (p) => (p.active ? n(p.valueNok) : 0) },
-  { key: "pl", label: "Unrealized P/L", value: (p) => (p.active ? n(p.unrealizedNok) : n(p.realizedNok)) },
-  { key: "ai", label: "AI view", value: (p) => (p.bankruptAt ? "BANKRUPT" : p.convertedAt ? "CONVERTED" : !p.active ? "CLOSED" : p.recommendation?.action ?? null) },
+  { key: "allocBar", label: "Allocation", value: share, title: "Share of the portfolio's market value (cash not included)" },
+  { key: "allocPct", label: "Allocation %", value: share, title: "Share of the portfolio's market value (cash not included)" },
 ];
 
 export function PortfolioTable({ view, filter, onFilter, onOpen }: { view: DashboardView; filter: Filter; onFilter: (f: Filter) => void; onOpen: (id: string) => void }) {
   const filtered = useMemo(() => view.positions.filter((p) => matchesFilter(p, filter)), [view.positions, filter]);
-  const { sorted: rows, header } = useSort(filtered, COLUMNS);
+  const alloc = view.allocation;
+  const slices = useMemo(() => new Map(alloc.slices.map((s) => [s.instrumentId, s])), [alloc.slices]);
+  const cols = useMemo(() => columns((p) => n(slices.get(p.instrument.id)?.pct)), [slices]);
+  const { sorted: rows, header } = useSort(filtered, cols);
 
   return (
     <section className="card holdings" data-testid="portfolio-table">
@@ -87,7 +80,7 @@ export function PortfolioTable({ view, filter, onFilter, onOpen }: { view: Dashb
       <div className="table-wrap">
         <table className="data">
           <thead>
-            <tr>{COLUMNS.map(header)}</tr>
+            <tr>{cols.map(header)}</tr>
           </thead>
           <tbody>
             {rows.map((p) => (
@@ -105,21 +98,12 @@ export function PortfolioTable({ view, filter, onFilter, onOpen }: { view: Dashb
                 <td>
                   {p.active ? (p.valueNok !== null ? nok(p.valueNok) : <span className="muted" title="Cannot value without a valid quote and FX rate">— <small>{p.fx.status === "missing" ? FX_STATUS_LABEL.missing : QUOTE_STATUS_LABEL[p.quote.status]}</small></span>) : nok(0)}
                 </td>
-                <td className={p.active ? gainClass(p.unrealizedNok) : ""}>
-                  {p.active ? (
-                    p.unrealizedNok !== null ? (
-                      <>{arrow(p.unrealizedNok)}{nok(p.unrealizedNok, { signed: true })}<br /><small className={gainClass(p.unrealizedNok)}>{pct(p.unrealizedPct, { signed: true })}</small></>
-                    ) : "—"
-                  ) : (
-                    <small className="muted">Realized {nok(p.realizedNok, { signed: true })}</small>
-                  )}
-                </td>
-                <td><AiView p={p} /></td>
+                <AllocationCells pct={slices.get(p.instrument.id)?.pct ?? null} active={p.active} />
               </tr>
             ))}
             {rows.length === 0 && (
               <tr>
-                <td colSpan={7} className="muted" style={{ whiteSpace: "normal" }}>
+                <td colSpan={cols.length} className="muted" style={{ whiteSpace: "normal" }}>
                   {view.positions.length === 0
                     ? "No investments imported yet."
                     : filter === "Inactive" ? "No sold positions."
@@ -130,6 +114,27 @@ export function PortfolioTable({ view, filter, onFilter, onOpen }: { view: Dashb
           </tbody>
         </table>
       </div>
+      {!alloc.complete && alloc.slices.length > 0 && (
+        <p className="notice notice-inline" role="note" data-testid="allocation-partial">
+          ⚠ Partial allocation: {alloc.missingTickers.join(", ")} {alloc.missingTickers.length > 1 ? "have" : "has"} no valid price or FX rate and {alloc.missingTickers.length > 1 ? "are" : "is"} excluded.
+          Percentages are of known market value ({nok(alloc.totalKnownNok)}).
+        </p>
+      )}
     </section>
+  );
+}
+
+function AllocationCells({ pct: share, active }: { pct: string | null; active: boolean }) {
+  if (share === null) {
+    const why = active ? "Not priced, so not part of the allocation" : undefined;
+    return <><td className="muted" title={why}>—</td><td className="muted" title={why}>—</td></>;
+  }
+  return (
+    <>
+      <td>
+        <span className="alloc-bar" aria-hidden="true"><span style={{ width: `${Math.min(100, Number(share))}%` }} /></span>
+      </td>
+      <td>{pct(share, { digits: 3 })}</td>
+    </>
   );
 }

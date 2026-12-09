@@ -7,15 +7,10 @@ test.describe("mobile layout (390px)", () => {
       await page.getByTestId(`tab-${s}`).click();
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     }
-    const chart = (await page.getByTestId("value-chart").boundingBox())!;
-    const alloc = (await page.getByTestId("allocation").boundingBox())!;
-    expect(alloc.y).toBeGreaterThan(chart.y + chart.height - 1);
     const cards = page.locator(".metrics > .card");
     const a = (await cards.nth(0).boundingBox())!;
     const b = (await cards.nth(1).boundingBox())!;
-    const c = (await cards.nth(2).boundingBox())!;
-    expect(Math.abs(a.y - b.y)).toBeLessThan(2);
-    expect(c.y).toBeGreaterThan(a.y + a.height - 1);
+    expect(Math.abs(a.y - b.y)).toBeLessThan(2); // the two summary cards sit side by side
     const news = (await page.getByTestId("news").boundingBox())!;
     const events = (await page.getByTestId("events").boundingBox())!;
     expect(events.y).toBeGreaterThan(news.y + news.height - 1);

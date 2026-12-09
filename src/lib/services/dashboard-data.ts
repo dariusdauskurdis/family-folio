@@ -8,7 +8,6 @@ import {
   accounts,
   cashTransactions,
   companyResearch,
-  dailyPrices,
   events,
   fxRates,
   instruments,
@@ -23,9 +22,7 @@ import {
   transactions,
 } from "../db/schema";
 import { buildCashFlows, CASH_TYPE_LABEL, type CashBreakdown, type CashFlow, type CashTx, osloDate, scopeCash } from "../finance/cash";
-import { buildHistory, type DatedValue, type HistoryPoint } from "../finance/history";
 import { buildPositions, compareTx, type LedgerTx, type PositionState } from "../finance/ledger";
-import { buildYearly, type YearRow } from "../finance/yearly";
 import { type Dec, dec } from "../finance/decimal";
 import {
   aggregateScope,
@@ -153,36 +150,6 @@ export function fxAsOf(db: Db, currency: string, date: string) {
     .orderBy(desc(fxRates.date))
     .limit(1)
     .get();
-}
-
-function closesFor(db: Db, instrumentIds: string[]): Map<string, DatedValue[]> {
-  const out = new Map<string, DatedValue[]>();
-  if (!instrumentIds.length) return out;
-  const rows = db
-    .select({ instrumentId: dailyPrices.instrumentId, date: dailyPrices.date, close: dailyPrices.close })
-    .from(dailyPrices)
-    .where(and(inArray(dailyPrices.instrumentId, instrumentIds), eq(dailyPrices.adjustment, "none")))
-    .orderBy(asc(dailyPrices.date))
-    .all();
-  for (const r of rows) {
-    const list = out.get(r.instrumentId) ?? [];
-    list.push({ date: r.date, value: r.close });
-    out.set(r.instrumentId, list);
-  }
-  return out;
-}
-
-function fxSeries(db: Db, currencies: string[]): Map<string, DatedValue[]> {
-  const out = new Map<string, DatedValue[]>();
-  const foreign = currencies.filter((c) => c !== "NOK");
-  if (!foreign.length) return out;
-  const rows = db.select().from(fxRates).where(inArray(fxRates.currency, foreign)).orderBy(asc(fxRates.date)).all();
-  for (const r of rows) {
-    const list = out.get(r.currency) ?? [];
-    list.push({ date: r.date, value: r.rate });
-    out.set(r.currency, list);
-  }
-  return out;
 }
 
 export interface RecommendationView {
@@ -337,9 +304,7 @@ export interface DashboardView {
   positions: PositionView[];
   metrics: ScopeMetrics;
   allocation: Allocation;
-  history: { points: HistoryPoint[]; firstTransactionDate: string | null; gapDays: number };
   /** Realized/unrealized P/L per calendar year, newest first. Empty when the ledger is invalid. */
-  yearly: YearRow[];
   briefing: {
     analysis: AnalysisView | null;
     largestExposure: { ticker: string; name: string; pct: string; valueNok: string } | null;
@@ -573,7 +538,7 @@ function cashAndAccounts(snap: LedgerSnapshot, scope: Scope, accountIds: Set<str
 
 /**
  * Dashboard data for a portfolio, or for one of its accounts when `accountId` is given (an id outside
- * the portfolio is ignored). Holdings, value, P/L, allocation, chart, yearly returns and cash all
+ * the portfolio is ignored). Holdings, value, P/L, allocation and cash all
  * follow the same account selection.
  */
 export function buildDashboard(db: Db, scope: Scope, now = new Date(), snap = loadLedger(db), accountId: string | null = null): DashboardView {
@@ -604,34 +569,6 @@ export function buildDashboard(db: Db, scope: Scope, now = new Date(), snap = lo
     totalNok: cash.totalNok !== null ? dec(metrics.valueNok).plus(dec(cash.totalNok)).toFixed(2) : null,
     complete: cash.complete && metrics.unpricedTickers.length === 0,
   };
-  const instrumentIds = [...new Set(ledger.map((t) => t.instrumentId))];
-  const closes = closesFor(db, instrumentIds);
-  const fx = fxSeries(db, [...new Set(instrumentIds.map((id) => snap.instruments.get(id)?.currency ?? "NOK"))]);
-  const history = buildHistory({
-    txs: ledger,
-    instrumentCurrency: new Map(instrumentIds.map((id) => [id, snap.instruments.get(id)?.currency ?? "???"])),
-    instrumentTicker: new Map(instrumentIds.map((id) => [id, snap.instruments.get(id)?.ticker ?? id])),
-    closes,
-    fx,
-    today: todayUtc(now),
-  });
-  const currentUnitNok = new Map<string, Dec>();
-  for (const p of positions) {
-    if (p.active && p.valueNok !== null && dec(p.quantity).greaterThan(0)) currentUnitNok.set(p.instrument.id, dec(p.valueNok).dividedBy(dec(p.quantity)));
-  }
-  const yearly = snap.ledgerError
-    ? []
-    : buildYearly({
-        txs: ledger,
-        instruments: new Map(instrumentIds.map((id) => {
-          const i = snap.instruments.get(id);
-          return [id, { ticker: i?.ticker ?? id, name: i?.name ?? "", currency: i?.currency ?? "???" }];
-        })),
-        closes,
-        fx,
-        currentUnitNok,
-        today: todayUtc(now),
-      });
   const activeIds = positions.filter((p) => p.active).map((p) => p.instrument.id);
   const largest = [...allocation.slices].sort((a, b) => Number(b.pct) - Number(a.pct))[0];
   const labels = SCOPE_LABELS[scope];
@@ -651,8 +588,6 @@ export function buildDashboard(db: Db, scope: Scope, now = new Date(), snap = lo
     positions,
     metrics,
     allocation,
-    history: { points: history.points, firstTransactionDate: history.firstTransactionDate, gapDays: history.gapDays },
-    yearly,
     briefing: {
       analysis: latestAnalysis(db, scope, fingerprint, now),
       largestExposure: largest ? { ticker: largest.ticker, name: largest.name, pct: largest.pct, valueNok: largest.valueNok } : null,

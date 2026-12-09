@@ -24,21 +24,20 @@ test.describe("dashboard layout and scope switching (read-only)", () => {
     await expect(page.getByTestId("add-transaction")).toHaveCount(0);
     await expect(page.getByRole("button", { name: /add transaction|update shared data|edit|delete/i })).toHaveCount(0);
     await expect(page.getByTestId("last-updated")).toContainText("Market data last updated");
-    await expect(page.getByTestId("export-button")).toHaveText("↓ Export PDF");
+    await expect(page.getByTestId("export-pdf")).toHaveText("↓ Export PDF");
+    await expect(page.getByTestId("export-xlsx")).toHaveText("↓ Export Excel");
   });
 
-  test("allocation sits beside the chart and briefing below the portfolio table", async ({ page }) => {
+  test("no value chart or allocation card; allocation lives in the table; briefing below the portfolio table", async ({ page }) => {
     await page.goto("/");
-    const chart = (await page.getByTestId("value-chart").boundingBox())!;
-    const alloc = (await page.getByTestId("allocation").boundingBox())!;
+    await expect(page.getByTestId("value-chart")).toHaveCount(0);
+    await expect(page.getByTestId("allocation")).toHaveCount(0);
+    const metrics = (await page.locator(".metrics").boundingBox())!;
     const table = (await page.getByTestId("portfolio-table").boundingBox())!;
     const brief = (await page.getByTestId("briefing").boundingBox())!;
     const news = (await page.getByTestId("news").boundingBox())!;
     const events = (await page.getByTestId("events").boundingBox())!;
-    expect(Math.abs(chart.y - alloc.y)).toBeLessThan(2);
-    expect(alloc.x).toBeGreaterThan(chart.x + chart.width - 1);
-    expect(chart.width / alloc.width).toBeGreaterThan(1.4);
-    expect(table.y).toBeGreaterThan(chart.y + chart.height);
+    expect(table.y).toBeGreaterThan(metrics.y + metrics.height);
     expect(brief.y).toBeGreaterThan(table.y + table.height);
     expect(news.y).toBeGreaterThan(brief.y + brief.height);
     expect(Math.abs(news.y - events.y)).toBeLessThan(2);
@@ -51,7 +50,8 @@ test.describe("dashboard layout and scope switching (read-only)", () => {
     await page.getByTestId("tab-darius").click();
     await expect(page.getByTestId("scope-title")).toHaveText("Darius’s portfolio");
     await expect(page.getByTestId("add-transaction")).toHaveCount(0);
-    await expect(page.getByTestId("export-button")).toHaveText("↓ Export PDF");
+    await expect(page.getByTestId("export-pdf")).toHaveText("↓ Export PDF");
+    await expect(page.getByTestId("export-xlsx")).toHaveText("↓ Export Excel");
     expect(await page.getByTestId("metric-value").innerText()).not.toEqual(familyValue);
     await expect(page.getByTestId("portfolio-count")).toHaveText("· 2");
     await expect(page.getByTestId("row-PLDR")).toHaveCount(0);
@@ -73,7 +73,7 @@ test.describe("dashboard layout and scope switching (read-only)", () => {
     await page.getByTestId("tab-family").click();
     await expect(page.getByTestId("row-EXMS")).toHaveCount(1);
     await expect(page.getByTestId("row-EXMS").locator("td").nth(1)).toHaveText("34.5");
-    await expect(page.getByTestId("allocation").locator(".legend-row", { hasText: "EXMS" })).toHaveCount(1);
+    await expect(page.getByTestId("row-EXMS").locator("td").nth(6)).toHaveText(/%$/);
   });
 
   test("Active is the default filter; Inactive/All show closed positions; metrics do not change", async ({ page }) => {
@@ -81,11 +81,9 @@ test.describe("dashboard layout and scope switching (read-only)", () => {
     await page.getByTestId("tab-darius").click();
     await expect(page.getByTestId("filter-Active")).toHaveAttribute("aria-pressed", "true");
     const metrics = await page.locator(".metrics").innerText();
-    const alloc = await page.getByTestId("allocation").innerText();
     await expect(page.getByTestId("row-NRDC")).toHaveCount(0);
     await page.getByTestId("filter-Inactive").click();
-    await expect(page.getByTestId("row-NRDC")).toContainText("CLOSED");
-    await expect(page.getByTestId("row-NRDC")).toContainText("Realized");
+    await expect(page.getByTestId("row-NRDC")).toHaveCount(1);
     await expect(page.getByTestId("portfolio-count")).toHaveText("· 1");
     await page.getByTestId("filter-Bankrupt").click();
     await expect(page.getByTestId("portfolio-count")).toHaveText("· 0");
@@ -94,7 +92,6 @@ test.describe("dashboard layout and scope switching (read-only)", () => {
     await expect(page.getByTestId("portfolio-count")).toHaveText("· 3");
     await expect(page.getByRole("group", { name: "Filter companies" }).getByRole("button")).toHaveText(["Holding now", "Sold", "Bankrupt", "All"]);
     expect(await page.locator(".metrics").innerText()).toEqual(metrics);
-    expect(await page.getByTestId("allocation").innerText()).toEqual(alloc);
   });
 
   test("portfolio columns sort on click: first click, reverse, then original order", async ({ page }) => {
@@ -118,9 +115,7 @@ test.describe("dashboard layout and scope switching (read-only)", () => {
     await shares.getByRole("button").click();
     await expect(shares).toHaveAttribute("aria-sort", "descending");
     await expect(table.locator("tbody")).not.toContainText("Close ·");
-    const yearly = page.getByTestId("yearly-table").getByRole("columnheader", { name: /Realized P\/L/ });
-    await yearly.getByRole("button").click();
-    await expect(yearly).toHaveAttribute("aria-sort", "descending");
+    await expect(page.getByTestId("yearly-table")).toHaveCount(0);
   });
 
   test("missing quotes are disclosed, not treated as zero", async ({ page }) => {
@@ -128,9 +123,8 @@ test.describe("dashboard layout and scope switching (read-only)", () => {
     await page.getByTestId("tab-rona").click();
     await expect(page.getByTestId("row-GLCR")).toContainText("No quote");
     await expect(page.getByTestId("metric-value")).toContainText("Partial: GLCR not priced");
-    await expect(page.getByTestId("allocation")).toContainText("Partial allocation");
-    // The value chart never plots a sum that leaves GLCR out.
-    await expect(page.getByTestId("value-chart")).not.toContainText("excludes");
+    await expect(page.getByTestId("allocation-partial")).toContainText("Partial allocation");
+    await expect(page.getByTestId("row-GLCR").locator("td").nth(6)).toHaveText("—");
   });
 
   test("company detail opens with the keyboard, shows owners in Family, closes with Escape and restores focus", async ({ page }) => {
@@ -183,35 +177,38 @@ test.describe("dashboard layout and scope switching (read-only)", () => {
   });
 });
 
-test.describe("accounts and cash", () => {
-  test("Darius shows total value with cash; the account selector limits every section to one account", async ({ page }) => {
+test.describe("summary and accounts", () => {
+  test("only value in stocks and total earned are shown; the table has no P/L or AI columns", async ({ page }) => {
     await page.goto("/");
     await page.getByTestId("tab-darius").click();
-    const card = page.getByTestId("accounts-card");
-    await expect(card).toContainText("Accounts & cash");
-    await expect(card.locator("table").first().locator("tbody tr")).toHaveCount(3); // two accounts + total
-    await expect(page.getByTestId("metric-total")).not.toContainText("—");
-    await expect(page.getByTestId("cash-flows")).toContainText("between own accounts");
+    await expect(page.locator(".metrics > .card")).toHaveCount(2);
+    await expect(page.getByTestId("metric-value")).toContainText("Value in stocks");
+    await expect(page.getByTestId("metric-earned")).toContainText("Earned in total");
+    await expect(page.getByTestId("metric-earned")).toContainText("Sold");
+    for (const gone of ["metric-total", "metric-cash", "metric-pending", "metric-cost", "metric-unrealized", "metric-realized"]) await expect(page.getByTestId(gone)).toHaveCount(0);
+    const table = page.getByTestId("portfolio-table");
+    await expect(table.getByRole("columnheader", { name: /Unrealized P\/L/ })).toHaveCount(0);
+    await expect(table.getByRole("columnheader", { name: /AI view/ })).toHaveCount(0);
+  });
+
+  test("the account selector limits every section to one account", async ({ page }) => {
+    await page.goto("/");
+    await page.getByTestId("tab-darius").click();
+    await expect(page.getByTestId("accounts-card")).toHaveCount(0);
     const select = page.getByTestId("account-select");
     await expect(select.locator("option")).toHaveCount(3);
-    await page.getByTestId("alloc-with-cash").click();
-    await expect(page.getByTestId("allocation").locator(".legend-row", { hasText: "Cash" })).toHaveCount(1);
     const allValue = await page.getByTestId("metric-value").innerText();
     await select.selectOption({ label: "Demo ordinary" });
     await expect(page.getByTestId("metric-value")).not.toHaveText(allValue);
-    await expect(card.locator("table").first().locator("tbody tr")).toHaveCount(1);
     await expect(page.getByTestId("row-EXMS")).toHaveCount(0); // held only in the ASK
     await page.getByTestId("filter-All").click();
     await expect(page.getByTestId("row-NRDC")).toHaveCount(1); // sold, in the ordinary account
     await page.getByTestId("filter-Active").click();
   });
 
-  test("Rona's cash is unknown, not zero", async ({ page }) => {
+  test("Rona has one account, so there is no account selector", async ({ page }) => {
     await page.goto("/");
     await page.getByTestId("tab-rona").click();
-    await expect(page.getByTestId("account-select")).toHaveCount(0); // one account only
-    await expect(page.getByTestId("metric-cash")).toContainText("—");
-    await expect(page.getByTestId("metric-total")).toContainText("Cash not tracked");
-    await expect(page.getByTestId("accounts-card")).toContainText("not tracked");
+    await expect(page.getByTestId("account-select")).toHaveCount(0);
   });
 });
