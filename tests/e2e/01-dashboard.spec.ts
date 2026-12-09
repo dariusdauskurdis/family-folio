@@ -178,10 +178,12 @@ test.describe("dashboard layout and scope switching (read-only)", () => {
 });
 
 test.describe("summary and accounts", () => {
-  test("only value in stocks and total earned are shown; the table has no P/L or AI columns", async ({ page }) => {
+  test("only value in stocks, total earned and time investing are shown; the table has no P/L or AI columns", async ({ page }) => {
     await page.goto("/");
     await page.getByTestId("tab-darius").click();
-    await expect(page.locator(".metrics > .card")).toHaveCount(2);
+    await expect(page.locator(".metrics > .card")).toHaveCount(3);
+    await expect(page.getByTestId("metric-since")).toContainText("Investing for");
+    await expect(page.getByTestId("metric-since")).toContainText("Since the first trade on 13 Jan 2026");
     await expect(page.getByTestId("metric-value")).toContainText("Value in stocks");
     await expect(page.getByTestId("metric-earned")).toContainText("Earned in total");
     await expect(page.getByTestId("metric-earned")).toContainText("Sold");

@@ -24,6 +24,7 @@ import {
 import { buildCashFlows, CASH_TYPE_LABEL, type CashBreakdown, type CashFlow, type CashTx, osloDate, scopeCash } from "../finance/cash";
 import { buildPositions, compareTx, type LedgerTx, type PositionState } from "../finance/ledger";
 import { type Dec, dec } from "../finance/decimal";
+import { osloDay } from "../duration";
 import {
   aggregateScope,
   type AccountInfo,
@@ -301,6 +302,8 @@ export interface DashboardView {
   generatedAt: string;
   ledgerError: string | null;
   hasTransactions: boolean;
+  /** Oslo calendar day of the first trade in the selected portfolio/account; null without trades. */
+  firstTradeDate: string | null;
   positions: PositionView[];
   metrics: ScopeMetrics;
   allocation: Allocation;
@@ -585,6 +588,7 @@ export function buildDashboard(db: Db, scope: Scope, now = new Date(), snap = lo
     generatedAt: now.toISOString(),
     ledgerError: snap.ledgerError,
     hasTransactions: ledger.length > 0,
+    firstTradeDate: ledger.length ? osloDay(ledger.reduce((min, t) => (t.executedAt < min ? t.executedAt : min), ledger[0]!.executedAt)) : null,
     positions,
     metrics,
     allocation,

@@ -20,27 +20,14 @@ html, body { background: #fff !important; }
 .r-meta-line { display: flex; flex-wrap: wrap; gap: 4px 14px; color: #65738a; font-size: 9px; margin: 0; }
 
 /* Boxed blocks never split across pages */
-.r-card { border: 1px solid #e3e8f0; border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; }
-.r-keep, .r-metrics, .r-row { break-inside: avoid; page-break-inside: avoid; }
-.r-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.r-row > .r-card { margin-bottom: 10px; }
-.r-caption { color: #65738a; font-size: 8.5px; margin: 6px 0 0; }
-.r-note { background: #fff6df; color: #805b19; padding: 5px 8px; border-radius: 6px; margin: 0 0 6px; font-size: 9px; }
+.r-metrics { break-inside: avoid; page-break-inside: avoid; }
 
 /* Metrics */
-.r-metrics { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 10px; }
+.r-metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 10px; }
 .r-metrics > div { border: 1px solid #e3e8f0; border-radius: 8px; padding: 8px 10px; }
 .r-metrics small { font-size: 8.5px; }
 .r-metrics b { display: block; font-size: 15px; margin: 2px 0; }
 .r-metrics span { display: block; font-size: 8.5px; color: #65738a; }
-
-/* Briefing */
-.r-cols { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
-.r-cols p, .r-item p { color: #4d5b72; margin: 3px 0 0; }
-.r-details { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px 14px; margin-top: 10px; border-top: 1px solid #edf0f5; padding-top: 8px; }
-.r-details ul, .r-notes ul { margin: 0; padding-left: 14px; color: #4d5b72; }
-.r-item { padding: 6px 0; border-bottom: 1px solid #edf0f5; }
-.r-item:last-child { border: 0; padding-bottom: 0; }
 
 /* Long sections: no outer box, so nothing is cut at page breaks */
 .r-section { margin: 14px 0 0; }
@@ -61,11 +48,4 @@ html, body { background: #fff !important; }
 .r-table tr.r-year td { background: #fff !important; font-weight: 700; color: #173d66; padding: 9px 6px 3px; border-bottom: 1px solid #cfd8e3; break-after: avoid; page-break-after: avoid; }
 .r-buy { color: #07835e; font-weight: 600; }
 .r-sell { color: #c54a50; font-weight: 600; }
-
-/* End notes */
-.r-notes { break-inside: avoid; }
-.r-notes ul, .r-sources { margin-top: 6px; font-size: 9px; }
-.r-sources { padding-left: 16px; color: #4d5b72; }
-.r-sources li { margin: 2px 0; }
-.r-sources a { word-break: break-all; }
 `;

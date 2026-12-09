@@ -1,7 +1,24 @@
 import type { DashboardView } from "@/lib/services/dashboard-data";
-import { fmtDateTime, gainClass, nok } from "@/lib/format";
+import type { ReactNode } from "react";
+import { calendarSpan, osloDay, type Span } from "@/lib/duration";
+import { fmtDate, fmtDateTime, gainClass, nok } from "@/lib/format";
 
-/** Two headline figures: what the shares are worth now, and what the whole investment history has earned. */
+const UNITS: [keyof Span, string, string][] = [["years", "year", "years"], ["months", "month", "months"], ["weeks", "week", "weeks"], ["days", "day", "days"]];
+
+/** "5 years 1 month 2 weeks 3 days": big numbers with small units; zero parts are skipped. */
+function SpanValue({ span }: { span: Span }) {
+  const parts = UNITS.filter(([k]) => span[k] > 0);
+  if (!parts.length) return <>Today</>;
+  return (
+    <span className="span-value">
+      {parts.map(([k, one, many]) => (
+        <span key={k}>{span[k]}<small>{span[k] === 1 ? one : many}</small></span>
+      ))}
+    </span>
+  );
+}
+
+/** Headline figures: what the shares are worth now, what the whole history has earned, and for how long. */
 export function Metrics({ view }: { view: DashboardView }) {
   const m = view.metrics;
   const partial = m.unpricedTickers.length > 0;
@@ -16,7 +33,8 @@ export function Metrics({ view }: { view: DashboardView }) {
           ? `Includes stale prices: ${m.staleTickers.join(", ")}`
           : `Market value of your shares · prices as of ${fmtDateTime(m.latestQuoteAt)}`;
   const earned = noPrices ? null : m.totalReturnNok;
-  const cards: { label: string; value: string; sub: string; cls?: string; warn?: boolean; title: string; testId: string }[] = [
+  const span = view.firstTradeDate ? calendarSpan(view.firstTradeDate, osloDay(view.generatedAt)) : null;
+  const cards: { label: string; value: ReactNode; sub: string; cls?: string; warn?: boolean; title: string; testId: string }[] = [
     {
       label: "Value in stocks",
       value: noPrices ? "—" : nok(m.valueNok),
@@ -35,6 +53,13 @@ export function Metrics({ view }: { view: DashboardView }) {
       warn: partial,
       title: "Whole investment history: profit or loss already taken on sales, cash distributions and write-offs, plus the gain or loss on the shares you still hold. Ordinary dividends and interest are not included.",
       testId: "metric-earned",
+    },
+    {
+      label: "Investing for",
+      value: span ? <SpanValue span={span} /> : "—",
+      sub: view.firstTradeDate ? `Since the first trade on ${fmtDate(view.firstTradeDate)}` : "No trades yet",
+      title: "Time since the first buy in this portfolio (or the selected account), in the Oslo calendar.",
+      testId: "metric-since",
     },
   ];
   return (

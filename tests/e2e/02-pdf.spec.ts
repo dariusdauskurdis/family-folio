@@ -22,15 +22,14 @@ test.describe("PDF reports", () => {
     const html = (await (await request.get("/report/darius")).text()).replaceAll("<!-- -->", "");
     expect(html).toContain("Darius — portfolio report");
     expect(html).toContain("EXMS");
-    expect(html).toContain("NRDC"); // closed position in realized P/L
+    expect(html).toContain("NRDC"); // sold company, in the transaction history
     for (const other of ["PLDR", "GLCR", "Polder", "Glacier"]) expect(html).not.toContain(other);
-    expect(html).toContain("<h2>Sources</h2>");
     expect(html).toContain("Transaction history");
     expect(html).toContain("<th class=\"num\">Allocation</th>");
     expect(html).toContain("Value in stocks");
     expect(html).toContain("Earned in total");
-    expect(html).toContain('href="https://example.com/');
-    for (const dropped of ["Securities value</h2>", "<h2>Allocation</h2>", "<h2>Accounts</h2>", "Cash movements", "•••", "Unrealized P/L</th>", "AI view</th>", "Open cost basis", "Pending settlements"]) expect(html).not.toContain(dropped);
+    expect(html).toContain("Investing for");
+    for (const dropped of ["Securities value</h2>", "<h2>Allocation</h2>", "<h2>Accounts</h2>", "Cash movements", "•••", "Unrealized P/L</th>", "AI view</th>", "Open cost basis", "Pending settlements", "Investment briefing", "Related news", "Upcoming events", "Realized P/L", "Coverage and limitations", "<h2>Sources</h2>", "href=\"https://"]) expect(html).not.toContain(dropped);
     expect(html).not.toMatch(/Update shared data|Add transaction|SELECT PORTFOLIO/);
   });
 
@@ -40,7 +39,7 @@ test.describe("PDF reports", () => {
     expect((await request.get("/api/reports/someone/xlsx")).status()).toBe(400);
   });
 
-  test("generates an A4 PDF with a safe filename and clickable source links", async ({ request }) => {
+  test("generates an A4 PDF with a safe filename", async ({ request }) => {
     const res = await request.get("/api/reports/rona/pdf", { timeout: 60_000 });
     expect(res.status()).toBe(200);
     expect(res.headers()["content-type"]).toBe("application/pdf");
@@ -49,7 +48,6 @@ test.describe("PDF reports", () => {
     expect(buf.subarray(0, 5).toString()).toBe("%PDF-");
     expect(buf.length).toBeGreaterThan(20_000);
     const raw = buf.toString("latin1");
-    expect(raw).toMatch(/\/URI \(https:\/\/example\.com\//);
     expect(raw).toMatch(/\/MediaBox \[0 0 594\.9\d* 841\.9\d*\]/);
   });
 

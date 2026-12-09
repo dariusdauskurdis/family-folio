@@ -2,9 +2,18 @@ import { notFound } from "next/navigation";
 import { AutoPrint } from "@/components/AutoPrint";
 import { getDb } from "@/lib/db/client";
 import { buildDashboard, loadLedger, transactionViews } from "@/lib/services/dashboard-data";
-import { actionBadgeClass, fmtDate, fmtDateTime, gainClass, money, nok, pct, qty, QUOTE_STATUS_LABEL, splitLabel } from "@/lib/format";
+import { fmtDate, fmtDateTime, gainClass, money, nok, pct, qty, QUOTE_STATUS_LABEL, splitLabel } from "@/lib/format";
 import { scopeSchema } from "@/lib/validation";
+import { calendarSpan, osloDay, type Span } from "@/lib/duration";
 import { reportCss } from "./report-css";
+
+/** "5 years 1 month 2 weeks 3 days"; zero parts are skipped. */
+function spanText(s: Span): string {
+  const parts = ([["years", "year"], ["months", "month"], ["weeks", "week"], ["days", "day"]] as const)
+    .filter(([k]) => s[k] > 0)
+    .map(([k, one]) => `${s[k]} ${s[k] === 1 ? one : `${one}s`}`);
+  return parts.length ? parts.join(" ") : "Today";
+}
 
 export const dynamic = "force-dynamic";
 
@@ -23,15 +32,12 @@ export default async function ReportPage({ params, searchParams }: { params: Pro
   const accountParam = typeof sp.account === "string" ? sp.account : null;
   const v = buildDashboard(db, scope, now, snap, accountParam);
   const txs = transactionViews(db, snap, scope, undefined, v.accountId);
+  const span = v.firstTradeDate ? calendarSpan(v.firstTradeDate, osloDay(v.generatedAt)) : null;
   const m = v.metrics;
   const active = v.positions.filter((p) => p.active);
-  const closed = v.positions.filter((p) => !p.active);
-  const a = v.briefing.analysis;
-  const upcoming = v.events.filter((e) => !e.isPast);
   const allocPct = new Map(v.allocation.slices.map((s) => [s.instrumentId, s.pct]));
   const pricesDay = m.latestQuoteAt ? fmtDate(m.latestQuoteAt) : null;
   const ownerName = scope === "family" ? "Family" : scope === "darius" ? "Darius" : "Rona";
-  const realizedRows = [...active, ...closed].filter((p) => Number(p.realizedNok) !== 0 || !p.active);
   const noPrices = m.activeCount > 0 && m.pricedCount === 0;
   const txRows: ({ kind: "year"; year: string } | { kind: "tx"; t: (typeof txs)[number] })[] = [];
   for (const t of txs) {
@@ -41,30 +47,6 @@ export default async function ReportPage({ params, searchParams }: { params: Pro
   }
   const txCols = scope === "family" ? 9 : 8;
 
-  const sourceList = new Map<string, string>();
-  for (const p of active) if ("sourceUrl" in p.quote && p.quote.sourceUrl) sourceList.set(p.quote.sourceUrl, `${p.instrument.ticker} quote · ${p.quote.provider}`);
-  for (const n of v.news) sourceList.set(n.url, `${n.publisher}: ${n.title}`);
-  for (const e of upcoming) sourceList.set(e.sourceUrl, `${e.ticker ?? "Macro"} event: ${e.title}`);
-  for (const s of a?.sources ?? []) sourceList.set(s.url, `${s.publisher ?? "Source"}: ${s.title ?? s.url}`);
-  const txTypes = new Set(snap.ledger.filter((x) => v.accounts.some((a) => a.id === x.accountId)).map((x) => x.type));
-  const handled = [
-    txTypes.has("SPLIT") && "splits and reverse splits",
-    (txTypes.has("CONVERT_IN") || txTypes.has("CONVERT_OUT")) && "share exchanges in mergers",
-    txTypes.has("CASH_DISTRIBUTION") && "cash distributions",
-    txTypes.has("CASH_IN_LIEU") && "fractional-share payouts",
-    txTypes.has("BANKRUPTCY") && "bankruptcy write-offs",
-  ].filter(Boolean);
-  const limitations = [
-    "Values use the latest imported quotes and FX rates; they are not live prices.",
-    "Cost basis uses the moving weighted-average method incl. fees at execution FX. This is not necessarily the Norwegian tax cost basis; no tax is calculated.",
-    ...(handled.length ? [`Corporate actions processed: ${handled.join(", ")}.`] : []),
-    "Value in stocks is the market value of the shares held; cash on the accounts is not included.",
-    "Earned in total is realized P/L (sales, cash distributions, write-offs) plus unrealized P/L on shares still held. Ordinary dividends and interest are not included; this is not a time-weighted return.",
-    "Allocation is each holding's share of the priced securities value.",
-    ...(m.unpricedTickers.length ? [`Partial valuation: ${m.unpricedTickers.join(", ")} lack a valid quote or FX rate and are excluded from value and allocation.`] : []),
-    ...(m.staleTickers.length ? [`Stale data: ${m.staleTickers.join(", ")}.`] : []),
-    ...(a?.stale ? [`The investment briefing is stale: ${a.staleReasons.join(" ")}`] : []),
-  ];
 
   return (
     <div className="report">
@@ -85,6 +67,7 @@ export default async function ReportPage({ params, searchParams }: { params: Pro
       <section className="r-metrics">
         <div><small>Value in stocks</small><b>{noPrices ? "—" : nok(m.valueNok)}</b><span>{m.unpricedTickers.length ? `Partial: ${m.unpricedTickers.join(", ")} not priced` : "Market value of your shares · cash not included"}</span></div>
         <div><small>Earned in total</small><b className={gainClass(m.totalReturnNok)}>{m.pricedCount ? nok(m.totalReturnNok, { signed: true }) : "—"}</b><span>Sold {nok(m.realizedNok, { signed: true })} · still held {m.pricedCount ? nok(m.unrealizedNok, { signed: true }) : "—"}</span></div>
+        <div><small>Investing for</small><b>{span ? spanText(span) : "—"}</b><span>{v.firstTradeDate ? `Since the first trade on ${fmtDate(v.firstTradeDate)}` : "No trades yet"}</span></div>
       </section>
 
       <section className="r-section">
@@ -120,69 +103,6 @@ export default async function ReportPage({ params, searchParams }: { params: Pro
         </table>
       </section>
 
-      <section className="r-card r-keep">
-        <h2>Investment briefing</h2>
-        {a ? (
-          <>
-            {a.stale && <p className="r-note">⚠ Stale: {a.staleReasons.join(" ")}</p>}
-            <div className="r-cols">
-              <div><span className={actionBadgeClass(a.body.action)}>{a.body.action}</span><p>{a.body.summary}</p></div>
-              <div><h3>Largest exposure</h3><p>{v.briefing.largestExposure ? `${v.briefing.largestExposure.name} · ${pct(v.briefing.largestExposure.pct, { digits: 1 })}` : "—"}{a.body.largestExposureNote ? ` · ${a.body.largestExposureNote}` : ""}</p></div>
-              <div><h3>Next action</h3><p>{a.body.nextAction}</p></div>
-            </div>
-            <div className="r-details">
-              {a.body.facts.length > 0 && <div><h3>Evidence</h3><ul>{a.body.facts.map((f, i) => <li key={i}>{f.statement} {f.sourceIds.map((id) => { const s = a.sources.find((x) => x.key === id); return s ? <a key={id} href={s.url}>[{s.publisher ?? "source"}]</a> : null; })}</li>)}</ul></div>}
-              {a.body.risks.length > 0 && <div><h3>Risks</h3><ul>{a.body.risks.map((x, i) => <li key={i}>{x}</li>)}</ul></div>}
-              {a.body.counterarguments.length > 0 && <div><h3>Counterarguments</h3><ul>{a.body.counterarguments.map((x, i) => <li key={i}>{x}</li>)}</ul></div>}
-              {a.body.alternatives.length > 0 && <div><h3>Alternatives</h3><ul>{a.body.alternatives.map((x, i) => <li key={i}>{x}</li>)}</ul></div>}
-              {a.body.invalidationConditions.length > 0 && <div><h3>Invalidation conditions</h3><ul>{a.body.invalidationConditions.map((x, i) => <li key={i}>{x}</li>)}</ul></div>}
-              {a.body.dataLimitations.length > 0 && <div><h3>Data limitations</h3><ul>{a.body.dataLimitations.map((x, i) => <li key={i}>{x}</li>)}</ul></div>}
-            </div>
-            <p className="r-caption">As of {fmtDateTime(a.asOf)} · horizon {a.horizon} · next review {fmtDate(a.body.nextReviewDate)} · {a.agent}{a.model ? ` (${a.model})` : ""} · decision support only</p>
-          </>
-        ) : (
-          <p className="muted">No analysis has been imported for this portfolio. No recommendation is made.</p>
-        )}
-      </section>
-
-      <section className="r-row">
-        <div className="r-card r-keep">
-          <h2>Related news</h2>
-          {v.news.length ? v.news.map((n) => (
-            <div className="r-item" key={n.id}>
-              <small>{n.tickers.join(", ") || n.topic || "Macro"} · {n.publisher} · {fmtDate(n.publishedAt)}{n.classification !== "fact" ? ` · ${n.classification.toUpperCase()}` : ""}</small>
-              <h3><a href={n.url}>{n.title}</a></h3>
-              <p>{n.summary}</p>
-            </div>
-          )) : <p className="muted">No news imported.</p>}
-        </div>
-        <div className="r-card r-keep">
-          <h2>Upcoming events</h2>
-          {upcoming.length ? upcoming.map((e) => (
-            <div className="r-item" key={e.id}>
-              <small>{e.ticker ?? "Macro"} · {e.type} · {e.status.toUpperCase()}</small>
-              <h3>{e.title}</h3>
-              <p>{fmtDate(e.date)}{e.time ? ` ${e.time}` : ""}{e.timezone ? ` ${e.timezone}` : ""} · <a href={e.sourceUrl}>source</a></p>
-            </div>
-          )) : <p className="muted">No upcoming events imported.</p>}
-        </div>
-      </section>
-
-      {realizedRows.length > 0 && (
-        <section className="r-section r-keep">
-          <h2>Realized P/L <small>sold and written-off shares, at execution FX</small></h2>
-          <table className="r-table">
-            <thead><tr><th>Company</th><th>Status</th><th className="num">Realized P/L (NOK)</th></tr></thead>
-            <tbody>
-              {realizedRows.map((p) => (
-                <tr key={p.instrument.id}><td><b>{p.instrument.ticker}</b><span className="r-sub">{p.instrument.name}</span></td><td>{p.active ? "Still held" : p.bankruptAt ? <span className="r-sell">Bankrupt {fmtDate(p.bankruptAt)}</span> : p.convertedAt ? <span className="muted">Converted {fmtDate(p.convertedAt)}</span> : <span className="muted">Closed</span>}</td><td className={`num ${gainClass(p.realizedNok)}`}>{nok(p.realizedNok, { signed: true })}</td></tr>
-              ))}
-              <tr className="total"><td colSpan={2}>Total realized</td><td className={`num ${gainClass(m.realizedNok)}`}>{nok(m.realizedNok, { signed: true })}</td></tr>
-            </tbody>
-          </table>
-        </section>
-      )}
-
       <section className="r-section r-break">
           <h2>Transaction history <small>{txs.length} transactions, newest first</small></h2>
           <table className="r-table r-compact">
@@ -209,20 +129,6 @@ export default async function ReportPage({ params, searchParams }: { params: Pro
             </tbody>
           </table>
         </section>
-
-      <section className="r-section r-notes">
-        <h2>Coverage and limitations</h2>
-        <ul>{limitations.map((l, i) => <li key={i}>{l}</li>)}</ul>
-      </section>
-
-      {sourceList.size > 0 && (
-        <section className="r-section r-notes">
-          <h2>Sources</h2>
-          <ol className="r-sources">
-            {[...sourceList].map(([url, label]) => <li key={url}>{label} — <a href={url}>{url}</a></li>)}
-          </ol>
-        </section>
-      )}
     </div>
   );
 }

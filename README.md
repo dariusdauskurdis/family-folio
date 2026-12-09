@@ -142,10 +142,8 @@ Both buttons download straight away (no options) for the **current portfolio and
 Files are named like `familyfolio-rona-2026-11-27.pdf` / `.xlsx`, downloaded to your computer and
 never sent anywhere.
 
-- **↓ Export PDF** — an A4 report with what the dashboard shows: summary metrics, portfolio table
-  with allocation, investment briefing, related news and upcoming events, realized P/L for sold and
-  written-off companies, the full transaction history, coverage and limitations, and a source
-  appendix with clickable links. Rendered by Playwright's Chromium from the print route
+- **↓ Export PDF** — an A4 report: the two summary figures, the portfolio table with allocation,
+  and the full transaction history. Rendered by Playwright's Chromium from the print route
   `/report/<scope>`; if Chromium is not installed (`npx playwright install chromium`), the error
   message links to the print view so you can use your browser's *Save as PDF*.
 - **↓ Export Excel** — a workbook with two sheets: **Portfolio** (every company ever held, with
