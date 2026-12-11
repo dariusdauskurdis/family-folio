@@ -109,6 +109,15 @@ export interface ScopePosition {
   netInvestedNok: string;
   /** Realized + unrealized. Null when an active position cannot be valued. */
   totalReturnNok: string | null;
+  /** Closed positions only (else null): execution time of the last transaction that closed the holding. */
+  closedAt: string | null;
+  /**
+   * Closed positions only (else null): cost of every share sold or written off (proceedsNok − realizedNok),
+   * so realized = proceeds − this cost. Cost carried into another company by a share exchange is not included.
+   */
+  closedCostNok: string | null;
+  /** Closed positions only: realizedNok / closedCostNok × 100; null when not closed or the cost is zero. */
+  realizedPct: string | null;
   txCount: number;
   accounts: AccountSlice[];
   quote: (QuoteInput & { status: QuoteStatus }) | { status: "missing" | "invalid" };
@@ -222,6 +231,7 @@ export function aggregateScope(input: AggregateInput): ScopePosition[] {
     }
     const unrealized = active && valueNok ? valueNok.minus(costNok) : null;
     const avg = averageCostNative({ quantity, costNative } as PositionState);
+    const closedCost = !active ? proceeds.minus(realized) : null;
     out.push({
       instrument,
       color: colorFor(instrumentId, input.instrumentOrder),
@@ -237,6 +247,9 @@ export function aggregateScope(input: AggregateInput): ScopePosition[] {
       proceedsNok: proceeds.toFixed(),
       netInvestedNok: invested.minus(proceeds).toFixed(),
       totalReturnNok: !active ? realized.toFixed() : unrealized ? realized.plus(unrealized).toFixed() : null,
+      closedAt: closedLast?.lastExecutedAt ?? null,
+      closedCostNok: closedCost ? closedCost.toFixed() : null,
+      realizedPct: closedCost && closedCost.greaterThan(0) ? realized.dividedBy(closedCost).times(100).toFixed() : null,
       txCount,
       accounts: list.map((p) => {
         const acc = input.accounts.get(p.accountId);

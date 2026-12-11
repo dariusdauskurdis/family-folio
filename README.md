@@ -86,8 +86,15 @@ detection by broker reference, and an audit row per transaction in `transaction_
 accounts and companies (ticker + exchange MIC + currency) are created from the file. Refresh the
 page afterwards. Editing or deleting existing transactions has no tool yet.
 
-**Portfolio table filters**: *Active* (default, shares > 0), *Inactive* (closed: zero shares but
-history), *All*. Filters affect only the table. Closed rows show CLOSED, zero value and realized P/L.
+**Portfolio table filters**: *Holding now* (default, shares > 0), *Sold* (closed: zero shares but
+history), *Bankrupt* (written off), *All*. Filters affect only the table. *Sold* and *Bankrupt* show
+what the closed shares cost, what they sold for, the realized result (NOK and %) and the close date.
+
+**Tax-loss overview**: lists holdings in *ordinary* accounts that are worth less than they cost, with
+the value of the loss as a Norwegian tax deduction this year (37.84 % = 22 % × 1.72 for 2025–2026; rates in
+`src/lib/finance/tax.ts`, source Skatteetaten). ASK holdings are left out (losses inside an ASK are not
+deductible on sale). Estimate at the latest stored price and FX before fees; shown only when there is a
+loss; informational, not tax advice. Add the next year's rate to `SHARE_TAX_RATE` once published.
 
 **Status labels**: prices show *Live*, *Delayed*, *Close*, *Stale* (older than 5 days) or *No quote*;
 FX older than 7 days is *Stale FX*. Values that cannot be computed show "—" and are excluded from

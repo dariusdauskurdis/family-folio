@@ -25,6 +25,7 @@ import { buildCashFlows, CASH_TYPE_LABEL, type CashBreakdown, type CashFlow, typ
 import { buildPositions, compareTx, type LedgerTx, type PositionState } from "../finance/ledger";
 import { type Dec, dec } from "../finance/decimal";
 import { osloDay } from "../duration";
+import { taxLossSummary, type TaxLossSummary } from "../finance/tax";
 import {
   aggregateScope,
   type AccountInfo,
@@ -307,6 +308,8 @@ export interface DashboardView {
   positions: PositionView[];
   metrics: ScopeMetrics;
   allocation: Allocation;
+  /** Holdings in ordinary accounts currently below cost, with the value of the loss deduction this year. */
+  taxLoss: TaxLossSummary;
   /** Realized/unrealized P/L per calendar year, newest first. Empty when the ledger is invalid. */
   briefing: {
     analysis: AnalysisView | null;
@@ -592,6 +595,7 @@ export function buildDashboard(db: Db, scope: Scope, now = new Date(), snap = lo
     positions,
     metrics,
     allocation,
+    taxLoss: taxLossSummary(snap.ledgerError ? [] : positions, snap.accounts, Number(osloDate(now).slice(0, 4))),
     briefing: {
       analysis: latestAnalysis(db, scope, fingerprint, now),
       largestExposure: largest ? { ticker: largest.ticker, name: largest.name, pct: largest.pct, valueNok: largest.valueNok } : null,

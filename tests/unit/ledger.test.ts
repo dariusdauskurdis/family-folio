@@ -250,6 +250,15 @@ describe("scope aggregation", () => {
     expect(closed.realizedNok).toBe("20");
   });
 
+  it("closed positions report cost of the shares closed, result % and close time; open ones do not", () => {
+    const darius = run(["d1"]);
+    const closed = darius.find((p) => p.instrument.id === "closed")!;
+    expect(closed).toMatchObject({ closedCostNok: "100", realizedPct: "20" });
+    expect(closed.closedAt).not.toBeNull();
+    const open = darius.find((p) => p.instrument.id === "shared")!;
+    expect(open).toMatchObject({ closedAt: null, closedCostNok: null, realizedPct: null });
+  });
+
   it("reports lifetime money in/out and total return per company and per scope", () => {
     const darius = run(["d1"]);
     const closed = darius.find((p) => p.instrument.id === "closed")!;
@@ -337,6 +346,8 @@ describe("bankruptcy write-offs", () => {
     expect(p!.bankruptAt).toBe(bust.executedAt);
     expect(p!.valueNok).toBe("0");
     expect(computeMetrics([p!]).realizedNok).toBe("-5250");
+    // Cost of everything closed: 10 050 NOK; −5 250 of it is lost.
+    expect(p!).toMatchObject({ closedAt: bust.executedAt, closedCostNok: "10050", realizedPct: "-52.23880597014925373134328358208955223881" });
   });
 
   it("does not mark an ordinary full sale as bankrupt", () => {

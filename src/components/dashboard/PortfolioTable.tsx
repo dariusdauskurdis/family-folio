@@ -2,7 +2,7 @@
 
 import { useMemo } from "react";
 import type { DashboardView, PositionView } from "@/lib/services/dashboard-data";
-import { fmtDateTime, FX_STATUS_LABEL, money, nok, pct, qty, QUOTE_STATUS_LABEL } from "@/lib/format";
+import { fmtDate, fmtDateTime, FX_STATUS_LABEL, gainClass, money, nok, pct, qty, QUOTE_STATUS_LABEL } from "@/lib/format";
 import { n, type SortColumn, useSort } from "./useSort";
 
 export type Filter = "All" | "Active" | "Inactive" | "Bankrupt";
@@ -58,11 +58,39 @@ const columns = (share: AllocationShare): SortColumn<PositionView>[] => [
   { key: "allocPct", label: "Allocation %", value: share, title: "Share of the portfolio's market value (cash not included)" },
 ];
 
+/** Sold and Bankrupt views: what the closed holding cost, what it brought in, and the result. */
+const closedColumns: SortColumn<PositionView>[] = [
+  { key: "company", label: "Company", value: (p) => p.instrument.ticker },
+  { key: "cost", label: "Cost (NOK)", value: (p) => n(p.closedCostNok), title: "What the shares that were sold or written off cost, incl. fees" },
+  { key: "proceeds", label: "Sold for (NOK)", value: (p) => n(p.proceedsNok), title: "What the sales brought in after fees" },
+  { key: "result", label: "Result (NOK)", value: (p) => n(p.realizedNok), title: "Realized profit or loss: sold for − cost" },
+  { key: "resultPct", label: "Result %", value: (p) => n(p.realizedPct), title: "Result as a share of the cost" },
+  { key: "closed", label: "Closed", value: (p) => p.closedAt, title: "When the last shares were sold, written off or exchanged" },
+];
+
+function ClosedCells({ p }: { p: PositionView }) {
+  const how = p.bankruptAt ? "Written off" : p.convertedAt ? "Exchanged for shares" : "Sold";
+  return (
+    <>
+      <td>{p.closedCostNok !== null ? nok(p.closedCostNok) : "—"}</td>
+      <td>{n(p.proceedsNok) ? nok(p.proceedsNok) : <span className="muted">{p.bankruptAt ? "Nothing" : "—"}</span>}</td>
+      <td className={gainClass(p.realizedNok)}>{nok(p.realizedNok, { signed: true })}</td>
+      <td className={gainClass(p.realizedPct)}>{p.realizedPct !== null ? pct(p.realizedPct, { signed: true }) : "—"}</td>
+      <td>
+        {p.closedAt ? fmtDate(p.closedAt) : "—"}
+        <br />
+        <small>{how}</small>
+      </td>
+    </>
+  );
+}
+
 export function PortfolioTable({ view, filter, onFilter, onOpen }: { view: DashboardView; filter: Filter; onFilter: (f: Filter) => void; onOpen: (id: string) => void }) {
   const filtered = useMemo(() => view.positions.filter((p) => matchesFilter(p, filter)), [view.positions, filter]);
   const alloc = view.allocation;
   const slices = useMemo(() => new Map(alloc.slices.map((s) => [s.instrumentId, s])), [alloc.slices]);
-  const cols = useMemo(() => columns((p) => n(slices.get(p.instrument.id)?.pct)), [slices]);
+  const closedView = filter === "Inactive" || filter === "Bankrupt";
+  const cols = useMemo(() => (closedView ? closedColumns : columns((p) => n(slices.get(p.instrument.id)?.pct))), [slices, closedView]);
   const { sorted: rows, header } = useSort(filtered, cols);
 
   return (
@@ -92,13 +120,19 @@ export function PortfolioTable({ view, filter, onFilter, onOpen }: { view: Dashb
                   <br />
                   <small>{p.instrument.name} · {p.instrument.mic}</small>
                 </td>
-                <td>{qty(p.quantity)}</td>
-                <td>{p.active && p.avgCostNative ? money(p.avgCostNative, p.instrument.currency) : "—"}</td>
-                <td>{p.active ? <PriceCell p={p} /> : <span className="muted">—</span>}</td>
-                <td>
-                  {p.active ? (p.valueNok !== null ? nok(p.valueNok) : <span className="muted" title="Cannot value without a valid quote and FX rate">— <small>{p.fx.status === "missing" ? FX_STATUS_LABEL.missing : QUOTE_STATUS_LABEL[p.quote.status]}</small></span>) : nok(0)}
-                </td>
-                <AllocationCells pct={slices.get(p.instrument.id)?.pct ?? null} active={p.active} />
+                {closedView ? (
+                  <ClosedCells p={p} />
+                ) : (
+                  <>
+                    <td>{qty(p.quantity)}</td>
+                    <td>{p.active && p.avgCostNative ? money(p.avgCostNative, p.instrument.currency) : "—"}</td>
+                    <td>{p.active ? <PriceCell p={p} /> : <span className="muted">—</span>}</td>
+                    <td>
+                      {p.active ? (p.valueNok !== null ? nok(p.valueNok) : <span className="muted" title="Cannot value without a valid quote and FX rate">— <small>{p.fx.status === "missing" ? FX_STATUS_LABEL.missing : QUOTE_STATUS_LABEL[p.quote.status]}</small></span>) : nok(0)}
+                    </td>
+                    <AllocationCells pct={slices.get(p.instrument.id)?.pct ?? null} active={p.active} />
+                  </>
+                )}
               </tr>
             ))}
             {rows.length === 0 && (

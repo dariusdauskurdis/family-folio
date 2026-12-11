@@ -10,6 +10,7 @@ import { Briefing } from "./Briefing";
 import { NewsCard, EventsCard } from "./NewsEvents";
 import { DetailModal } from "./DetailModal";
 import { ExportButtons } from "./ExportButtons";
+import { TaxLossCard } from "./TaxLossCard";
 import { RefreshNotice, RefreshPricesButton, type RefreshNoticeData } from "./RefreshPricesButton";
 
 const SCOPES: { id: Scope; label: string }[] = [
@@ -103,6 +104,7 @@ export function Dashboard({ views, lastUpdated, initialScope }: { views: Views; 
       <Metrics view={view} />
 
       <PortfolioTable view={view} filter={filter} onFilter={setFilter} onOpen={setDetailId} />
+      <TaxLossCard taxLoss={view.taxLoss} scope={scope} />
       <Briefing view={view} />
 
       <section className="grid lower">
