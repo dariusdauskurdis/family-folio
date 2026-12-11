@@ -10,7 +10,7 @@ import { Briefing } from "./Briefing";
 import { NewsCard, EventsCard } from "./NewsEvents";
 import { DetailModal } from "./DetailModal";
 import { ExportButtons } from "./ExportButtons";
-import { RefreshPricesButton } from "./RefreshPricesButton";
+import { RefreshNotice, RefreshPricesButton, type RefreshNoticeData } from "./RefreshPricesButton";
 
 const SCOPES: { id: Scope; label: string }[] = [
   { id: "darius", label: "Darius" },
@@ -32,6 +32,7 @@ export function Dashboard({ views, lastUpdated, initialScope }: { views: Views; 
   const [scope, setScope] = useState<Scope>(initialScope);
   const [filter, setFilter] = useState<Filter>("Active");
   const [detailId, setDetailId] = useState<string | null>(null);
+  const [refreshNotice, setRefreshNotice] = useState<RefreshNoticeData | null>(null);
   // Selected account per portfolio; "" = all accounts.
   const [accountByScope, setAccountByScope] = useState<Partial<Record<Scope, string>>>({});
 
@@ -88,10 +89,12 @@ export function Dashboard({ views, lastUpdated, initialScope }: { views: Views; 
           </p>
         </div>
         <div className="actions">
-          <RefreshPricesButton />
+          <RefreshPricesButton onResult={setRefreshNotice} />
           <ExportButtons scope={scope} accountId={view.accountId} />
         </div>
       </div>
+
+      {refreshNotice && <RefreshNotice notice={refreshNotice} onDismiss={() => setRefreshNotice(null)} />}
 
       {view.ledgerError && (
         <div className="notice error" role="alert">Ledger inconsistency detected: {view.ledgerError}. Values are not shown until it is corrected.</div>

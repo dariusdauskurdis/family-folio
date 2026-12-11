@@ -24,9 +24,9 @@ test.describe("dashboard layout and scope switching (read-only)", () => {
     await expect(page.getByTestId("add-transaction")).toHaveCount(0);
     await expect(page.getByRole("button", { name: /add transaction|update shared data|edit|delete/i })).toHaveCount(0);
     await expect(page.getByTestId("last-updated")).toContainText("Market data last updated");
-    await expect(page.getByTestId("export-pdf")).toHaveText("↓ Export PDF");
-    await expect(page.getByTestId("export-xlsx")).toHaveText("↓ Export Excel");
-    await expect(page.getByTestId("refresh-prices")).toHaveText("↻ Refresh prices");
+    await expect(page.getByTestId("export-pdf")).toHaveText("Export PDF");
+    await expect(page.getByTestId("export-xlsx")).toHaveText("Export Excel");
+    await expect(page.getByTestId("refresh-prices")).toHaveText("Refresh prices");
   });
 
   test("no value chart or allocation card; allocation lives in the table; briefing below the portfolio table", async ({ page }) => {
@@ -51,8 +51,8 @@ test.describe("dashboard layout and scope switching (read-only)", () => {
     await page.getByTestId("tab-darius").click();
     await expect(page.getByTestId("scope-title")).toHaveText("Darius’s portfolio");
     await expect(page.getByTestId("add-transaction")).toHaveCount(0);
-    await expect(page.getByTestId("export-pdf")).toHaveText("↓ Export PDF");
-    await expect(page.getByTestId("export-xlsx")).toHaveText("↓ Export Excel");
+    await expect(page.getByTestId("export-pdf")).toHaveText("Export PDF");
+    await expect(page.getByTestId("export-xlsx")).toHaveText("Export Excel");
     expect(await page.getByTestId("metric-value").innerText()).not.toEqual(familyValue);
     await expect(page.getByTestId("portfolio-count")).toHaveText("· 2");
     await expect(page.getByTestId("row-PLDR")).toHaveCount(0);

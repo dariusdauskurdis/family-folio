@@ -57,7 +57,21 @@
   .main { max-width: 1450px; margin: auto; padding: 28px 4%; }
   .tabs, .actions, .ranges { display: flex; gap: 8px; flex-wrap: wrap; }
   .actions { justify-content: flex-end; align-items: flex-start; }
-  .export-error { flex-basis: 100%; margin: 0; }
+  /* Messages under the action buttons: always on their own row after every button. */
+  .export-error { flex-basis: 100%; margin: 0; order: 1; }
+  .icon-button { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+  .icon { flex: none; display: block; }
+  .icon-button .icon { color: #3d6a96; }
+  .icon-spin { animation: icon-spin 1s linear infinite; }
+  @keyframes icon-spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .icon-spin { animation: none; } }
+  /* Full-width result of a price refresh, between the header row and the summary cards. */
+  .refresh-result { display: flex; align-items: flex-start; gap: 8px; margin: -8px 0 22px; }
+  .refresh-result .refresh-text { flex: 1; min-width: 0; }
+  .refresh-result details { margin-top: 6px; }
+  .refresh-result ul { margin: 6px 0 0 18px; }
+  .refresh-result .dismiss { display: inline-flex; padding: 2px; border: 0; border-radius: 4px; background: transparent; color: inherit; }
+  .refresh-result .dismiss:hover:not(:disabled) { background: rgb(0 0 0 / 6%); }
   .top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 22px; gap: 12px; flex-wrap: wrap; }
   .grid { display: grid; gap: 16px; }
   .metrics { grid-template-columns: repeat(3, 1fr); }

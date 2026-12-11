@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import type { Scope } from "@/lib/validation";
+import { PdfIcon, SheetIcon } from "../Icons";
 
 type Kind = "pdf" | "xlsx";
 const LABEL: Record<Kind, string> = { pdf: "PDF", xlsx: "Excel" };
@@ -45,8 +46,9 @@ export function ExportButtons({ scope, accountId }: { scope: Scope; accountId: s
   return (
     <>
       {(["pdf", "xlsx"] as const).map((kind) => (
-        <button key={kind} type="button" onClick={() => void download(kind)} disabled={busy !== null} data-testid={`export-${kind}`} title={kind === "pdf" ? "Download the full portfolio report as PDF" : "Download the portfolio and all transactions as an Excel workbook"}>
-          {busy === kind ? "Preparing…" : `↓ Export ${LABEL[kind]}`}
+        <button key={kind} type="button" className="icon-button" onClick={() => void download(kind)} disabled={busy !== null} data-testid={`export-${kind}`} title={kind === "pdf" ? "Download the full portfolio report as PDF" : "Download the portfolio and all transactions as an Excel workbook"}>
+          {kind === "pdf" ? <PdfIcon /> : <SheetIcon />}
+          <span>{busy === kind ? "Preparing…" : `Export ${LABEL[kind]}`}</span>
         </button>
       ))}
       {error && (
