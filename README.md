@@ -93,6 +93,31 @@ history), *All*. Filters affect only the table. Closed rows show CLOSED, zero va
 FX older than 7 days is *Stale FX*. Values that cannot be computed show "—" and are excluded from
 totals with a visible "Partial" note — never counted as zero.
 
+## Refresh prices (one click, no AI)
+
+The **↻ Refresh prices** button in the dashboard header (or `npm run prices:refresh` in a terminal)
+fetches market data directly from public sources and reloads the page:
+
+| Data | Source | Markets |
+|---|---|---|
+| Latest price + missing daily closes | Nasdaq (`api.nasdaq.com/api/quote/…`) | Nasdaq, NYSE, NYSE American, Arca, Cboe |
+| Latest closing price + missing daily closes | Nasdaq Nordic (`api.nasdaq.com/api/nordic/…`) | Stockholm, Helsinki, Copenhagen incl. First North |
+| NOK exchange rates | Norges Bank open data API | every currency you hold |
+
+- During US regular trading hours the live (real-time) Nasdaq price is used; otherwise the official
+  closing price. Pre-/after-hours prices are ignored. A day's close is only stored once that
+  session has ended.
+- Only public tickers, order-book IDs and currency codes are sent to the sources — never holdings.
+- The data goes through the same importer as agent bundles (provenance, validation, newer data is
+  never overwritten) and is recorded as a run by `familyfolio-refresh`.
+- Instruments it cannot price (other markets, e.g. London/Oslo, or delisted companies) are listed
+  as "not updated" and keep their stored price. A move that looks like a stock split (price
+  ≈ ×2, ×½, ×10 …) is not imported; record the split first. Other moves over ±30 % are imported
+  with a warning.
+- `npm run prices:refresh -- --dry-run` fetches and validates without writing anything.
+- The Nasdaq endpoints are the ones nasdaq.com's own pages use, not an official API: they may
+  change or start blocking requests. The refresh is limited to one run every 30 seconds.
+
 ## Research updates with Claude Code or Codex
 
 The dashboard shows when market data was last updated. To update it, start Claude Code or Codex
@@ -258,6 +283,7 @@ SQLite is the single source of truth; JSON is only an interchange/backup format.
 | `npm run research:validate -- <file>` | dry-run validation |
 | `npm run research:import -- <file> [--allow-register]` | atomic import |
 | `npm run research:schema` | regenerate JSON Schema |
+| `npm run prices:refresh [-- --dry-run]` | fetch prices + FX from public sources (no AI) |
 | `npm run backup [-- --json] [--dir d]`, `backup:verify`, `restore` | backups |
 | `npm run demo:seed [-- --db f --reset]`, `npm run dev:demo` | fictional demo |
 | `npm run lint` / `typecheck` / `test` / `test:e2e` / `check` | quality checks |

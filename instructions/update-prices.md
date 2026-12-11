@@ -2,6 +2,11 @@
 
 Shared rules: [AGENTS.md](../AGENTS.md). This task updates **shared** market data only.
 
+## Step 0 — automatic refresh
+Run `npm run prices:refresh` first (same as the dashboard's "Refresh prices" button). It imports
+prices, daily closes and Norges Bank FX for US and Nasdaq Nordic listings without AI. Then research
+only what it reports as not updated (unsupported markets, suspected splits, source errors).
+
 ## Input
 `data/research-staging/context.json` from `npm run research:export`:
 - `instruments[]` — active instruments (ticker, MIC, currency, ISIN, `latestQuote`, `latestDailyClose`, `firstTransactionDate`)

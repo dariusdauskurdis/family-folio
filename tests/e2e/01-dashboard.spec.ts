@@ -26,6 +26,7 @@ test.describe("dashboard layout and scope switching (read-only)", () => {
     await expect(page.getByTestId("last-updated")).toContainText("Market data last updated");
     await expect(page.getByTestId("export-pdf")).toHaveText("↓ Export PDF");
     await expect(page.getByTestId("export-xlsx")).toHaveText("↓ Export Excel");
+    await expect(page.getByTestId("refresh-prices")).toHaveText("↻ Refresh prices");
   });
 
   test("no value chart or allocation card; allocation lives in the table; briefing below the portfolio table", async ({ page }) => {

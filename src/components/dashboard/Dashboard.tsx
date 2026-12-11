@@ -10,6 +10,7 @@ import { Briefing } from "./Briefing";
 import { NewsCard, EventsCard } from "./NewsEvents";
 import { DetailModal } from "./DetailModal";
 import { ExportButtons } from "./ExportButtons";
+import { RefreshPricesButton } from "./RefreshPricesButton";
 
 const SCOPES: { id: Scope; label: string }[] = [
   { id: "darius", label: "Darius" },
@@ -87,6 +88,7 @@ export function Dashboard({ views, lastUpdated, initialScope }: { views: Views; 
           </p>
         </div>
         <div className="actions">
+          <RefreshPricesButton />
           <ExportButtons scope={scope} accountId={view.accountId} />
         </div>
       </div>

@@ -10,7 +10,7 @@ plus a combined Family view. Canonical data lives in a local SQLite file (`data/
 
 | Request type | You may change | You must not change |
 |---|---|---|
-| **Research-only** (prices, FX, news, events, company research, analyses) | Files in `data/research-staging/`; the database **only** via `npm run research:import` | Application code, migrations, `transactions`/`accounts`, any other DB table, git history |
+| **Research-only** (prices, FX, news, events, company research, analyses) | Files in `data/research-staging/`; the database **only** via `npm run research:import` or `npm run prices:refresh` | Application code, migrations, `transactions`/`accounts`, any other DB table, git history |
 | **Transaction import** (the user explicitly gives you trades to add) | `data/seed/*.json`; the database **only** via `npm run seed:household` | Application code, research tables, existing transactions, any other DB table |
 | **Development** (the user explicitly asks to change the app) | Source code, tests, docs | Real household data in `data/`, backups, the user's transactions |
 
